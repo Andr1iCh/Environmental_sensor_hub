@@ -7,7 +7,7 @@
   </tr>
 </table>
 
-130 × 106 × 40.2 mm PLA enclosure for Raspberry Pi 5 with Active Cooler, the Carrier PCB and sensor modules. The eight base pilots and two KY-004 backing pilots are Ø1.9 mm for M2 screws. The KY-004 mounting centers sit 1.2 mm lower than on the printed prototype.
+130 × 106 × 40.2 mm PLA enclosure for Raspberry Pi 5 with Active Cooler, the Carrier PCB and sensor modules. The eight base pilots and two KY-004 backing pilots are Ø1.9 mm for M2 screws.
 
 - [Enclosure assembly (STEP)](cad/SIMPLE_SNAP_ENCLOSURE_ASSEMBLY.step)
 - [Individual STEP files](cad/)

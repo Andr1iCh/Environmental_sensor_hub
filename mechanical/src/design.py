@@ -21,7 +21,6 @@ P=dict(x0=-8.,x1=122.,y0=-12.,y1=94.,wall=2.4,bottom=-8.,floor=-5.6,
        snap_L=42.,snap_t=1.6,snap_h=8.,snap_gap=5.4,
        hook_projection=3.2,hook_z=27.2,catch_z=27.8)
 STATIONS=[(3.,-8.8,1),(71.,-8.8,1),(3.,90.8,-1),(118.8,44.,2)]
-KY_MOUNT_Z_OFFSET=-1.2
 
 def one(sh):return sh if hasattr(sh,'wrapped') else Part(sh)
 def box(x0,x1,y0,y1,z0,z1):
@@ -56,7 +55,7 @@ def ky_mount_axes():
     for cylinder in DATA['nodes'][84]['cylinders_source']:
         if abs(cylinder['radius']-1.25)<1e-6:
             x,_,z=cylinder['axis_position']
-            yield x,z+KY_MOUNT_Z_OFFSET
+            yield x,z
 
 def ky_backing():
     # Single KY load-bearing card, 2.4 mm lower web, 4 mm upper web.

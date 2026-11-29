@@ -126,9 +126,9 @@
     },
     {
       "name": "KY_backing",
-      "STL_sha256": "b379515198eba7900c7d422c5df8c501179b202569f2800f1a278a20fd89b0b0",
-      "CAD_sha256": "222c333eaad9fcb3223395362f402b95f944d8fcc802be0affaf3d6869c961e9",
-      "STEP_sha256": "24d7bf33e82a4bb18c9dd531b401b8567aa2f37f94fbfafe1ec68bc93ade9ee8",
+      "STL_sha256": "5b312561f9ed0d553ba077b1ac5ec9ac9e442af3551676aa8c3d810eb8993465",
+      "CAD_sha256": "256ae002ba4ac5355e7d9b8f862b52add906a61227beaa82a0e4855bbcf0c00c",
+      "STEP_sha256": "ca0b984fea923ab00dabeb8bdbb06d9a278615cc05432752f51cb05bf01fa936",
       "assembly_bounds": {
         "min": [
           -3.5,
@@ -163,7 +163,7 @@
           4.0
         ]
       },
-      "volume": 3633.0321105621697
+      "volume": 3630.4377010410826
     },
     {
       "name": "KY_button_LONG",
@@ -414,7 +414,7 @@
   ],
   "mechanical_assembly": {
     "filename": "SIMPLE_SNAP_ENCLOSURE_ASSEMBLY.step",
-    "sha256": "8d4a42a0fbdae41ba41ce6dc7a4f56ec27ab34003a9f9357acadca3e75721686",
+    "sha256": "8713f05fc1186b9209dfa4b17f90a7fc61ea3075ac3cb4b26e1acf771ad5a75d",
     "printed_parts": [
       "base",
       "lid_SEATED_approximate_elastic_pose",
