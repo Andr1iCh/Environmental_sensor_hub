@@ -6,7 +6,11 @@ from build123d import import_step
 
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parent
-def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
+def sha(path):
+    data=path.read_bytes()
+    if path.suffix=='.step':
+        data=data.replace(b'\r\n',b'\n')
+    return hashlib.sha256(data).hexdigest()
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)

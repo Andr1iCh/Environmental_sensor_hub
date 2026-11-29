@@ -17,10 +17,11 @@ VARIANTS={'SHORT':-.15,'NOMINAL':0.,'LONG':.15}
 _inputs=json.loads((HERE/'config/mechanical_inputs.json').read_text(encoding='utf-8'))
 DATA={'nodes':{int(k):v for k,v in _inputs['nodes'].items()}}
 P=dict(x0=-8.,x1=122.,y0=-12.,y1=94.,wall=2.4,bottom=-8.,floor=-5.6,
-       seam=29.6,roof0=29.8,roof1=32.2,radius=7.,pilot=1.7,
+       seam=29.6,roof0=29.8,roof1=32.2,radius=7.,pilot=1.9,
        snap_L=42.,snap_t=1.6,snap_h=8.,snap_gap=5.4,
        hook_projection=3.2,hook_z=27.2,catch_z=27.8)
 STATIONS=[(3.,-8.8,1),(71.,-8.8,1),(3.,90.8,-1),(118.8,44.,2)]
+KY_MOUNT_Z_OFFSET=-1.2
 
 def one(sh):return sh if hasattr(sh,'wrapped') else Part(sh)
 def box(x0,x1,y0,y1,z0,z1):
@@ -50,6 +51,20 @@ def holes():
     return [dict(board=name,x=c['axis_position'][0],y=c['axis_position'][1],z=-t)
         for name,i,t in (('carrier',16,1.6),('pi',1537,1.5))
         for c in DATA['nodes'][i]['cylinders_source'] if abs(c['radius']-1.35)<1e-6]
+
+def ky_mount_axes():
+    for cylinder in DATA['nodes'][84]['cylinders_source']:
+        if abs(cylinder['radius']-1.25)<1e-6:
+            x,_,z=cylinder['axis_position']
+            yield x,z+KY_MOUNT_Z_OFFSET
+
+def ky_backing():
+    # Single KY load-bearing card, 2.4 mm lower web, 4 mm upper web.
+    bracket=box(-3.5,46.5,72.00028,76.00028,9.,29.2)
+    bracket=one(bracket-box(1.,40.,71.9,73.60028,8.9,15.2))
+    for x,z in ky_mount_axes():
+        bracket=one(bracket-ycyl(x,z,71.5,76.1,P['pilot']))
+    return bracket
 
 
 def snap(st,delta=0.):
@@ -293,13 +308,7 @@ def build():
     # is an independent integral rib, avoiding a slot cut through the PCB.
     plate=one(plate-box(-.4,40.45,53.9,56.5,-1.3,.45))
     base=one(base+box(-5.6,49.1,54.2,56.2,p['floor']-.01,-2.05))
-    # Single KY load-bearing card, 2.4 mm lower web, 4 mm upper web.
-    bracket=box(-3.5,46.5,72.00028,76.00028,9.,29.2)
-    bracket=one(bracket-box(1.,40.,71.9,73.60028,8.9,15.2))
-    for c in DATA['nodes'][84]['cylinders_source']:
-        if abs(c['radius']-1.25)<1e-6:
-            x,_,z=c['axis_position'];bracket=one(bracket-ycyl(x,z,71.5,76.1,1.7))
-    parts=dict(base=one(base),lid=lid,RGB_partition=plate,KY_backing=bracket,
+    parts=dict(base=one(base),lid=lid,RGB_partition=plate,KY_backing=ky_backing(),
                power_button=button('power',mark='N'),KY_button=button('KY004',mark='N'))
     for name,sh in parts.items():
         print(name,'solids',len(sh.solids()),'valid',sh.is_valid,flush=True)
@@ -314,8 +323,8 @@ def hardware():
         # checked against pilot allowance rather than misreported as collision.
         sh=one(cyl(h['x'],h['y'],-6.,0.,2.)+cyl(h['x'],h['y'],0.,1.6,3.8))
         out[f'M2x6_{h["board"]}_{i}']=sh
-    for i,c in enumerate(c for c in DATA['nodes'][84]['cylinders_source'] if abs(c['radius']-1.25)<1e-6):
-        x,_,z=c['axis_position'];out[f'M2x6_KY_{i}']=one(ycyl(x,z,71.60028,77.60028,2.)+ycyl(x,z,77.60028,79.20028,3.8))
+    for i,(x,z) in enumerate(ky_mount_axes()):
+        out[f'M2x6_KY_{i}']=one(ycyl(x,z,71.60028,77.60028,2.)+ycyl(x,z,77.60028,79.20028,3.8))
     return out
 
 def print_shape(name,sh):

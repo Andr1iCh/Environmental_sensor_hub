@@ -1,46 +1,46 @@
 {
-  "geometry_input_fingerprint": "b59ddcf85d997ab1e8356e5a36b8a2d1b96d9295e621ced1310eed2fefbabf6c",
+  "baseline_geometry_input_fingerprint": "b59ddcf85d997ab1e8356e5a36b8a2d1b96d9295e621ced1310eed2fefbabf6c",
   "parts": [
     {
       "name": "base",
-      "STL_sha256": "d6cf844739c88690673658f8d923315b393c24d8aba2ed31187fd8693dbcbdaf",
-      "CAD_sha256": "6a32530af219010ccc8d27cdbf4f924820d64965b23c73ac870d5f5f851b19a4",
-      "STEP_sha256": "efc0179e2ca15ed779484b00b018dcddf44f58a72c0bde2effa552611504e04d",
+      "STL_sha256": "22a46edfda9ae818681543aa0b3650c6d93309ebfdbec09b651d87e8bc7670e8",
+      "CAD_sha256": "7cbc330d4435e9bf5fd847625d41fde992c333e3d80a080e43d14908b92a75bd",
+      "STEP_sha256": "6dddd1bccf6d7d90b1b6ab34908ae3486365e809f2690b9a800988ab12fb6a44",
       "assembly_bounds": {
         "min": [
           -8.0,
-          -12.000000000000004,
+          -12.0,
           -8.0
         ],
         "max": [
           122.0,
           94.0,
-          29.6
+          29.600000000000005
         ],
         "size": [
           130.0,
           106.0,
-          37.6
+          37.60000000000001
         ]
       },
       "print_bounds": {
         "min": [
           0.0,
-          -8.881784197001252e-16,
+          -1.1102230246251565e-16,
           0.0
         ],
         "max": [
-          130.00000000000003,
+          130.0,
           106.0,
-          37.6
+          37.60000000000001
         ],
         "size": [
-          130.00000000000003,
+          130.0,
           106.0,
-          37.6
+          37.60000000000001
         ]
       },
-      "volume": 72325.01940355347
+      "volume": 72304.20949381623
     },
     {
       "name": "lid",
@@ -126,9 +126,9 @@
     },
     {
       "name": "KY_backing",
-      "STL_sha256": "091895eea524228552d7ca68a86e4b102cff255a583b4d359c341191155c7faf",
-      "CAD_sha256": "16fec2f3856c9a70a4ed94a4f54848240a4170f941e415ce2fdd61402df0d977",
-      "STEP_sha256": "6c866ce4275e914d01e0e13e5a6d46e5f5aa564290ef87751c075e8cecf363f0",
+      "STL_sha256": "b379515198eba7900c7d422c5df8c501179b202569f2800f1a278a20fd89b0b0",
+      "CAD_sha256": "222c333eaad9fcb3223395362f402b95f944d8fcc802be0affaf3d6869c961e9",
+      "STEP_sha256": "24d7bf33e82a4bb18c9dd531b401b8567aa2f37f94fbfafe1ec68bc93ade9ee8",
       "assembly_bounds": {
         "min": [
           -3.5,
@@ -149,7 +149,7 @@
       "print_bounds": {
         "min": [
           0.0,
-          -4.163336342344337e-17,
+          0.0,
           0.0
         ],
         "max": [
@@ -163,7 +163,7 @@
           4.0
         ]
       },
-      "volume": 3634.961594462253
+      "volume": 3633.0321105621697
     },
     {
       "name": "KY_button_LONG",
@@ -414,7 +414,7 @@
   ],
   "mechanical_assembly": {
     "filename": "SIMPLE_SNAP_ENCLOSURE_ASSEMBLY.step",
-    "sha256": "15be5c9ec84a0156dc8aacf50bf8a9012ebd7edd13f88b5e5957f65961ddc79d",
+    "sha256": "8d4a42a0fbdae41ba41ce6dc7a4f56ec27ab34003a9f9357acadca3e75721686",
     "printed_parts": [
       "base",
       "lid_SEATED_approximate_elastic_pose",
