@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.py[cod]
+/generated/
+/src/generated/
+*.gcode
+*.bgcode
+*.3mf
+*.zip
+*.log
+
+/cad/private/
+/step/
+/build123d/
+/backup*/
+/BACKUP*/
