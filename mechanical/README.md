@@ -1,7 +1,11 @@
 # SIMPLE SNAP enclosure
 
-
-![Closed enclosure showing the lid engraving, ventilation and port openings](images/case-closed.png)
+<table>
+  <tr>
+    <td><img src="images/case-closed.png" width="360" alt="Closed enclosure showing the lid engraving, ventilation and port openings"></td>
+    <td><img src="images/case-open.png" width="360" alt="Enclosure with the lid removed showing the mounting posts, divider and KY-004 backing"></td>
+  </tr>
+</table>
 
 130 × 106 × 40.2 mm PLA enclosure for Raspberry Pi 5 with Active Cooler, the Carrier PCB and sensor modules. The eight base pilots and two KY-004 backing pilots are Ø1.9 mm for M2 screws. The KY-004 mounting centers sit 1.2 mm lower than on the printed prototype.
 
@@ -10,10 +14,7 @@
 - [STL files and print settings](print/README.md)
 - [Project BOM](../docs/BOM.xlsx)
 
-
 ## Assembly
-
-![Enclosure with the lid removed showing the mounting posts, divider and KY-004 backing](images/case-open.png)
 
 1. Remove base supports around the microSD opening and front catch. Check that the inserts and pusher roots fit.
 2. Fit the Pi SHORT pusher, then mount the Pi with its Active Cooler using four M2×6 screws. Mount the Carrier with four more.
