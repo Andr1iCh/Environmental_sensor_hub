@@ -1,0 +1,13 @@
+/dts-v1/;
+/plugin/;
+
+&i2c_arm {
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	light-sensor@23 {
+		compatible = "rohm,bh1750";
+		reg = <0x23>;
+	};
+};
