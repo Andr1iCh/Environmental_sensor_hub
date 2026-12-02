@@ -11,13 +11,19 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <signal.h>
+#include <stdbool.h>
+#include <syslog.h>
+
 #define DEFAULT_CSV "/var/lib/sensor-hub-measurements.csv"
 #define CSV_HEADER "timestamp_utc,illuminance_lux,temperature,pressure_hpa,humidity_pct\n"
+#define SAMPLE_INTERVAL_SECONDS 10
 
 static int close_file_with_error(int fd)
 {
 	int error;
 
+	// preserve the original error across close()
 	error = errno;
 
 	close(fd);
@@ -87,6 +93,7 @@ static int append_csv(const char *path, double lux, double temperature_celsius,
 		return -1;
 	}
 
+	// keep the header check and append under the same lock
 	if (flock(fd, LOCK_EX) < 0) {
 		return close_file_with_error(fd);
 	}
@@ -127,6 +134,7 @@ static int append_csv(const char *path, double lux, double temperature_celsius,
 		return close(fd);
 	}
 
+	// restore the original file size after a short write
 	if (written >= 0) {
 		if (ftruncate(fd, info.st_size) < 0) {
 			return close_file_with_error(fd);
@@ -138,62 +146,107 @@ static int append_csv(const char *path, double lux, double temperature_celsius,
 	return close_file_with_error(fd);
 }
 
-int main(int argc, char **argv)
+static void report_measurement_error(const char *source, bool service_mode)
+{
+	int error;
+
+	error = errno;
+
+	if (service_mode) {
+		syslog(LOG_ERR, "%s: %s", source, strerror(error));
+	} else {
+		perror(source);
+	}
+}
+
+static int measure_and_log(const char *csv, bool service_mode)
 {
 	struct bme280_measurement bme280;
-	const char *csv;
 	double lux;
 	double temperature_celsius;
 	double ds18b20_temperature_celsius;
-	int result;
 
-	if (argc != 2 && argc != 3) {
-		fprintf(stderr, "Usage: %s --once [CSV_PATH]\n", argv[0]);
-
-		return 2;
-	}
-
-	if (strcmp(argv[1], "--once") != 0) {
-		fprintf(stderr, "Usage: %s --once [CSV_PATH]\n", argv[0]);
-
-		return 2;
-	}
-
-	if (argc == 3) {
-		csv = argv[2];
-	} else {
-		csv = DEFAULT_CSV;
-	}
-
-	result = bh1750_read_illuminance(&lux);
-	if (result < 0) {
-		perror("BH1750");
+	if (bh1750_read_illuminance(&lux) < 0) {
+		report_measurement_error("BH1750", service_mode);
 		return 1;
 	}
 
-	result = bme280_read_measurement(&bme280);
-	if (result < 0) {
-		perror("BME280");
+	if (bme280_read_measurement(&bme280) < 0) {
+		report_measurement_error("BME280", service_mode);
 		return 1;
 	}
 
-	result = ds18b20_read_temperature(&ds18b20_temperature_celsius);
-	if (result < 0) {
-		perror("DS18B20");
+	if (ds18b20_read_temperature(&ds18b20_temperature_celsius) < 0) {
+		report_measurement_error("DS18B20", service_mode);
 		return 1;
 	}
 
 	temperature_celsius = (bme280.temperature_celsius + ds18b20_temperature_celsius) / 2.0;
-	result = append_csv(csv, lux, temperature_celsius, bme280.pressure_hectopascals,
-			    bme280.humidity_percent);
 
-	if (result < 0) {
-		perror(csv);
+	if (append_csv(csv, lux, temperature_celsius, bme280.pressure_hectopascals,
+		       bme280.humidity_percent) < 0) {
+		report_measurement_error(csv, service_mode);
 		return 1;
 	}
 
-	printf("%.3f lx, %.3f C, %.3f hPa, %.3f %% RH -> %s\n", lux, temperature_celsius,
-	       bme280.pressure_hectopascals, bme280.humidity_percent, csv);
+	if (!service_mode) {
+		printf("%.3f lx, %.3f C, %.3f hPa, %.3f %% RH -> %s\n", lux, temperature_celsius,
+		       bme280.pressure_hectopascals, bme280.humidity_percent, csv);
+	}
 
 	return 0;
+}
+
+static int run_service(const char *csv)
+{
+	const struct timespec pause = {.tv_sec = SAMPLE_INTERVAL_SECONDS, .tv_nsec = 0};
+	sigset_t stop_signals;
+
+	openlog("sensor-hub", LOG_PID, LOG_DAEMON);
+
+	// block SIGTERM and SIGINT so sigtimedwait() handles them between samples
+	sigemptyset(&stop_signals);
+	sigaddset(&stop_signals, SIGTERM);
+	sigaddset(&stop_signals, SIGINT);
+
+	if (sigprocmask(SIG_BLOCK, &stop_signals, NULL) < 0) {
+		report_measurement_error("sigprocmask", true);
+		return 1;
+	}
+
+	for (;;) {
+		measure_and_log(csv, true);
+
+		if (sigtimedwait(&stop_signals, NULL, &pause) >= 0) {
+			return 0;
+		}
+
+		// EAGAIN means the sampling delay elapsed.
+		if (errno != EAGAIN && errno != EINTR) {
+			report_measurement_error("sigtimedwait", true);
+			return 1;
+		}
+	}
+}
+
+int main(int argc, char **argv)
+{
+	const char *csv;
+
+	if (argc < 2 || argc > 3 ||
+	    (strcmp(argv[1], "--once") != 0 && strcmp(argv[1], "--run") != 0)) {
+		fprintf(stderr, "Usage: %s {--once|--run} [CSV_PATH]\n", argv[0]);
+		return 2;
+	}
+
+	csv = DEFAULT_CSV;
+	if (argc == 3) {
+		csv = argv[2];
+	}
+
+	if (strcmp(argv[1], "--once") == 0) {
+		return measure_and_log(csv, false);
+	}
+
+	return run_service(csv);
 }
