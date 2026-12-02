@@ -11,8 +11,8 @@
 #include <time.h>
 #include <unistd.h>
 
-#define DEFAULT_CSV "/var/lib/sensor-hub-samples.csv"
-#define CSV_HEADER "timestamp_utc,illuminance_lux,bme280_temperature_c,ds18b20_temperature_c\n"
+#define DEFAULT_CSV "/var/lib/sensor-hub-measurements.csv"
+#define CSV_HEADER "timestamp_utc,illuminance_lux,temperature,pressure_hpa,humidity_pct\n"
 
 static int close_file_with_error(int fd)
 {
@@ -46,8 +46,8 @@ static int check_csv_header(int fd)
 	return 0;
 }
 
-static int append_csv(const char *path, double lux, double bme280_temperature_celsius,
-		      double ds18b20_temperature_celsius)
+static int append_csv(const char *path, double lux, double temperature_celsius,
+		      double pressure_hectopascals, double humidity_percent)
 {
 	struct stat info;
 	struct tm utc;
@@ -113,8 +113,8 @@ static int append_csv(const char *path, double lux, double bme280_temperature_ce
 		header = "";
 	}
 
-	length = snprintf(record, sizeof(record), "%s%s,%.3f,%.3f,%.3f\n", header, timestamp,
-			  lux, bme280_temperature_celsius, ds18b20_temperature_celsius);
+	length = snprintf(record, sizeof(record), "%s%s,%.3f,%.3f,%.3f,%.3f\n", header, timestamp,
+			  lux, temperature_celsius, pressure_hectopascals, humidity_percent);
 
 	if (length < 0 || (size_t)length >= sizeof(record)) {
 		errno = EOVERFLOW;
@@ -140,9 +140,10 @@ static int append_csv(const char *path, double lux, double bme280_temperature_ce
 
 int main(int argc, char **argv)
 {
+	struct bme280_measurement bme280;
 	const char *csv;
 	double lux;
-	double bme280_temperature_celsius;
+	double temperature_celsius;
 	double ds18b20_temperature_celsius;
 	int result;
 
@@ -170,7 +171,7 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	result = bme280_read_temperature(&bme280_temperature_celsius);
+	result = bme280_read_measurement(&bme280);
 	if (result < 0) {
 		perror("BME280");
 		return 1;
@@ -182,15 +183,17 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	result = append_csv(csv, lux, bme280_temperature_celsius, ds18b20_temperature_celsius);
+	temperature_celsius = (bme280.temperature_celsius + ds18b20_temperature_celsius) / 2.0;
+	result = append_csv(csv, lux, temperature_celsius, bme280.pressure_hectopascals,
+			    bme280.humidity_percent);
 
 	if (result < 0) {
 		perror(csv);
 		return 1;
 	}
 
-	printf("%.3f lx, BME280 %.3f C, DS18B20 %.3f C -> %s\n",
-	       lux, bme280_temperature_celsius, ds18b20_temperature_celsius, csv);
+	printf("%.3f lx, %.3f C, %.3f hPa, %.3f %% RH -> %s\n", lux, temperature_celsius,
+	       bme280.pressure_hectopascals, bme280.humidity_percent, csv);
 
 	return 0;
 }

@@ -1,5 +1,5 @@
 config BR2_PACKAGE_SENSOR_HUB
 	bool "sensor-hub"
 	help
-	  Read illuminance from BH1750 and temperature from BME280 and DS18B20.
-	  Record measurements in a CSV file.
+	  Read illuminance from BH1750, pressure and humidity from BME280,
+	  and temperature from BME280 and DS18B20. Record measurements in CSV.
