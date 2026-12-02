@@ -1,5 +1,6 @@
 {
     "editor.formatOnSave": true,
-    "C_Cpp.formatting": "clangFormat",
-    "C_Cpp.clang_format_style": "file"
+    "[c]": {
+        "editor.defaultFormatter": "llvm-vs-code-extensions.vscode-clangd"
+    }
 }

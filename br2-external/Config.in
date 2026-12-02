@@ -1,0 +1,1 @@
+source "$BR2_EXTERNAL_SENSORHUB_PATH/package/sensor-hub/Config.in"

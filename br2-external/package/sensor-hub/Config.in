@@ -1,0 +1,4 @@
+config BR2_PACKAGE_SENSOR_HUB
+	bool "sensor-hub"
+	help
+	  Read BH1750 illuminance through IIO and write a CSV sample.
