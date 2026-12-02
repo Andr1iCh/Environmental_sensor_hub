@@ -1,5 +1,6 @@
 #include "bme280.h"
 #include "iio.h"
+#include "sysfs.h"
 
 #include <limits.h>
 
@@ -11,7 +12,7 @@ int bme280_read_temperature(double *temperature_celsius)
 	if (iio_find_device("bme280", device_path, sizeof(device_path)) < 0) {
 		return -1;
 	}
-	if (iio_read_number(device_path, "in_temp_input", &temperature_millidegrees) < 0) {
+	if (sysfs_read_number(device_path, "in_temp_input", &temperature_millidegrees) < 0) {
 		return -1;
 	}
 

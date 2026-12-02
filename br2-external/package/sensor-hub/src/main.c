@@ -1,5 +1,6 @@
 #include "bh1750.h"
 #include "bme280.h"
+#include "ds18b20.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -10,8 +11,8 @@
 #include <time.h>
 #include <unistd.h>
 
-#define DEFAULT_CSV "/var/lib/sensor-hub-environment.csv"
-#define CSV_HEADER "timestamp_utc,illuminance_lux,bme280_temperature_c\n"
+#define DEFAULT_CSV "/var/lib/sensor-hub-samples.csv"
+#define CSV_HEADER "timestamp_utc,illuminance_lux,bme280_temperature_c,ds18b20_temperature_c\n"
 
 static int close_file_with_error(int fd)
 {
@@ -45,7 +46,8 @@ static int check_csv_header(int fd)
 	return 0;
 }
 
-static int append_csv(const char *path, double lux, double temperature_celsius)
+static int append_csv(const char *path, double lux, double bme280_temperature_celsius,
+		      double ds18b20_temperature_celsius)
 {
 	struct stat info;
 	struct tm utc;
@@ -111,8 +113,8 @@ static int append_csv(const char *path, double lux, double temperature_celsius)
 		header = "";
 	}
 
-	length = snprintf(record, sizeof(record), "%s%s,%.3f,%.3f\n", header, timestamp, lux,
-			  temperature_celsius);
+	length = snprintf(record, sizeof(record), "%s%s,%.3f,%.3f,%.3f\n", header, timestamp,
+			  lux, bme280_temperature_celsius, ds18b20_temperature_celsius);
 
 	if (length < 0 || (size_t)length >= sizeof(record)) {
 		errno = EOVERFLOW;
@@ -140,7 +142,8 @@ int main(int argc, char **argv)
 {
 	const char *csv;
 	double lux;
-	double temperature_celsius;
+	double bme280_temperature_celsius;
+	double ds18b20_temperature_celsius;
 	int result;
 
 	if (argc != 2 && argc != 3) {
@@ -167,20 +170,27 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	result = bme280_read_temperature(&temperature_celsius);
+	result = bme280_read_temperature(&bme280_temperature_celsius);
 	if (result < 0) {
 		perror("BME280");
 		return 1;
 	}
 
-	result = append_csv(csv, lux, temperature_celsius);
+	result = ds18b20_read_temperature(&ds18b20_temperature_celsius);
+	if (result < 0) {
+		perror("DS18B20");
+		return 1;
+	}
+
+	result = append_csv(csv, lux, bme280_temperature_celsius, ds18b20_temperature_celsius);
 
 	if (result < 0) {
 		perror(csv);
 		return 1;
 	}
 
-	printf("%.3f lx, %.3f C -> %s\n", lux, temperature_celsius, csv);
+	printf("%.3f lx, BME280 %.3f C, DS18B20 %.3f C -> %s\n",
+	       lux, bme280_temperature_celsius, ds18b20_temperature_celsius, csv);
 
 	return 0;
 }

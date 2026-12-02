@@ -1,5 +1,6 @@
 #include "bh1750.h"
 #include "iio.h"
+#include "sysfs.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -14,10 +15,10 @@ int bh1750_read_illuminance(double *lux)
 	if (iio_find_device("bh1750", device_path, sizeof(device_path)) < 0) {
 		return -1;
 	}
-	if (iio_read_number(device_path, "in_illuminance_raw", &raw) < 0) {
+	if (sysfs_read_number(device_path, "in_illuminance_raw", &raw) < 0) {
 		return -1;
 	}
-	if (iio_read_number(device_path, "in_illuminance_scale", &scale) < 0) {
+	if (sysfs_read_number(device_path, "in_illuminance_scale", &scale) < 0) {
 		return -1;
 	}
 
