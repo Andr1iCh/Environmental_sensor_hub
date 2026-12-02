@@ -1,0 +1,8 @@
+country=UA
+ctrl_interface=/run/wpa_supplicant
+
+network={
+    ssid="WIFI_SSID"
+    psk="WIFI_PASSWORD"
+    key_mgmt=WPA-PSK
+}

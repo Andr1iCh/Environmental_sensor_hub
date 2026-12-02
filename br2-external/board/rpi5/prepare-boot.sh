@@ -7,7 +7,7 @@ config="$boot_dir/config.txt"
 
 mkdir -p "$boot_dir/overlays"
 "$HOST_DIR/bin/dtc" -@ -I dts -O dtb \
-    -o "$boot_dir/overlays/ajax-sensor-hub.dtbo" \
+    -o "$boot_dir/overlays/sensor-hub.dtbo" \
     "$board_dir/sensor-hub.dtso"
 
 if ! grep -qxF 'dtoverlay=sensor-hub' "$config"; then
