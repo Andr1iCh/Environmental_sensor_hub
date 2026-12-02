@@ -10,4 +10,9 @@
 		compatible = "rohm,bh1750";
 		reg = <0x23>;
 	};
+
+	pressure-sensor@76 {
+		compatible = "bosch,bme280";
+		reg = <0x76>;
+	};
 };

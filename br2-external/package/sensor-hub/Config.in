@@ -1,4 +1,5 @@
 config BR2_PACKAGE_SENSOR_HUB
 	bool "sensor-hub"
 	help
-	  Read BH1750 illuminance through IIO and write a CSV sample.
+	  Read BH1750 illuminance and BME280 temperature through IIO.
+	  Record both measurements in a CSV file.

@@ -1,172 +1,17 @@
+#include "bh1750.h"
+#include "bme280.h"
+
 #include <errno.h>
 #include <fcntl.h>
-#include <glob.h>
-#include <limits.h>
-#include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
-#define IIO_DEVICES "/sys/bus/iio/devices/iio:device*"
-#define DEFAULT_CSV "/var/lib/sensor-hub.csv"
-#define CSV_HEADER "timestamp_utc,illuminance_lux\n"
-
-static int read_attribute(const char *device, const char *attribute, char *buffer,
-			  size_t buffer_size)
-{
-	char path[PATH_MAX];
-	FILE *file;
-	int length;
-	int error;
-
-	length = snprintf(path, sizeof(path), "%s/%s", device, attribute);
-
-	if (length < 0 || (size_t)length >= sizeof(path)) {
-		errno = ENAMETOOLONG;
-		return -1;
-	}
-
-	file = fopen(path, "r");
-
-	if (file == NULL) {
-		return -1;
-	}
-
-	if (fgets(buffer, buffer_size, file) == NULL) {
-		if (ferror(file) != 0) {
-			error = errno;
-		} else {
-			error = EIO;
-		}
-
-		fclose(file);
-		errno = error;
-
-		return -1;
-	}
-
-	if (fclose(file) == EOF) {
-		return -1;
-	}
-
-	buffer[strcspn(buffer, "\n")] = '\0';
-
-	return 0;
-}
-
-static int read_number(const char *device, const char *attribute, double *value)
-{
-	char buffer[64];
-	char *end;
-	int result;
-
-	result = read_attribute(device, attribute, buffer, sizeof(buffer));
-
-	if (result < 0) {
-		return -1;
-	}
-
-	errno = 0;
-	*value = strtod(buffer, &end);
-
-	if (errno != 0) {
-		errno = EINVAL;
-		return -1;
-	}
-
-	if (end == buffer) {
-		errno = EINVAL;
-		return -1;
-	}
-
-	if (*end != '\0') {
-		errno = EINVAL;
-		return -1;
-	}
-
-	if (isfinite(*value) == 0) {
-		errno = EINVAL;
-		return -1;
-	}
-
-	return 0;
-}
-
-static int read_illuminance(double *lux)
-{
-	glob_t devices = {0};
-	const char *device;
-	char name[64];
-
-	double raw;
-	double scale;
-
-	int error = ENODEV;
-	int result;
-	size_t i;
-
-	result = glob(IIO_DEVICES, 0, NULL, &devices);
-
-	if (result == GLOB_NOSPACE) {
-		error = ENOMEM;
-	} else if (result != 0 && result != GLOB_NOMATCH) {
-		error = EIO;
-	}
-
-	if (result == 0) {
-		for (i = 0; i < devices.gl_pathc; i++) {
-			device = devices.gl_pathv[i];
-
-			result = read_attribute(device, "name", name, sizeof(name));
-
-			if (result < 0) {
-				continue;
-			}
-
-			if (strcmp(name, "bh1750") != 0) {
-				continue;
-			}
-
-			result = read_number(device, "in_illuminance_raw", &raw);
-
-			if (result < 0) {
-				error = errno;
-				break;
-			}
-
-			result = read_number(device, "in_illuminance_scale", &scale);
-
-			if (result < 0) {
-				error = errno;
-				break;
-			}
-
-			*lux = raw * scale;
-
-			if (raw < 0 || scale <= 0 || isfinite(*lux) == 0) {
-				error = ERANGE;
-			} else {
-				error = 0;
-			}
-
-			break;
-		}
-	}
-
-	globfree(&devices);
-
-	errno = error;
-
-	if (error != 0) {
-		return -1;
-	}
-
-	return 0;
-}
+#define DEFAULT_CSV "/var/lib/sensor-hub-environment.csv"
+#define CSV_HEADER "timestamp_utc,illuminance_lux,bme280_temperature_c\n"
 
 static int close_file_with_error(int fd)
 {
@@ -181,7 +26,26 @@ static int close_file_with_error(int fd)
 	return -1;
 }
 
-static int append_csv(const char *path, double lux)
+static int check_csv_header(int fd)
+{
+	char header[sizeof(CSV_HEADER) - 1];
+	ssize_t bytes_read;
+
+	bytes_read = pread(fd, header, sizeof(header), 0);
+	if (bytes_read < 0) {
+		return -1;
+	}
+
+	if ((size_t)bytes_read != sizeof(header) ||
+	    memcmp(header, CSV_HEADER, sizeof(header)) != 0) {
+		errno = EINVAL;
+		return -1;
+	}
+
+	return 0;
+}
+
+static int append_csv(const char *path, double lux, double temperature_celsius)
 {
 	struct stat info;
 	struct tm utc;
@@ -215,7 +79,7 @@ static int append_csv(const char *path, double lux)
 		return -1;
 	}
 
-	fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_NONBLOCK | O_CLOEXEC, 0644);
+	fd = open(path, O_RDWR | O_CREAT | O_APPEND | O_NONBLOCK | O_CLOEXEC, 0644);
 
 	if (fd < 0) {
 		return -1;
@@ -237,10 +101,18 @@ static int append_csv(const char *path, double lux)
 	if (info.st_size == 0) {
 		header = CSV_HEADER;
 	} else {
+		if (check_csv_header(fd) < 0) {
+			if (errno == EINVAL) {
+				fprintf(stderr, "%s has a different CSV header; use a new file.\n",
+					path);
+			}
+			return close_file_with_error(fd);
+		}
 		header = "";
 	}
 
-	length = snprintf(record, sizeof(record), "%s%s,%.3f\n", header, timestamp, lux);
+	length = snprintf(record, sizeof(record), "%s%s,%.3f,%.3f\n", header, timestamp, lux,
+			  temperature_celsius);
 
 	if (length < 0 || (size_t)length >= sizeof(record)) {
 		errno = EOVERFLOW;
@@ -267,7 +139,8 @@ static int append_csv(const char *path, double lux)
 int main(int argc, char **argv)
 {
 	const char *csv;
-	double lux = 0.0;
+	double lux;
+	double temperature_celsius;
 	int result;
 
 	if (argc != 2 && argc != 3) {
@@ -288,21 +161,26 @@ int main(int argc, char **argv)
 		csv = DEFAULT_CSV;
 	}
 
-	result = read_illuminance(&lux);
-
+	result = bh1750_read_illuminance(&lux);
 	if (result < 0) {
 		perror("BH1750");
 		return 1;
 	}
 
-	result = append_csv(csv, lux);
+	result = bme280_read_temperature(&temperature_celsius);
+	if (result < 0) {
+		perror("BME280");
+		return 1;
+	}
+
+	result = append_csv(csv, lux, temperature_celsius);
 
 	if (result < 0) {
 		perror(csv);
 		return 1;
 	}
 
-	printf("%.3f lx -> %s\n", lux, csv);
+	printf("%.3f lx, %.3f C -> %s\n", lux, temperature_celsius, csv);
 
 	return 0;
 }
