@@ -526,7 +526,7 @@ static int run_once(const char *csv)
 	// reserve the RGB outputs in the off state before reading in manual mode
 	if (rgb_led_open(&led) < 0) {
 		if (errno == EBUSY) {
-			fprintf(stderr, "RGB GPIOs are busy; stop the sensor-hub service before using --once.\n");
+			fprintf(stderr, "RGB indicator is in use; stop the sensor-hub service before using --once.\n");
 		} else {
 			report_measurement_error("RGB initialization", false);
 		}

@@ -18,6 +18,31 @@
 };
 
 &{/} {
+	sensor-hub-leds {
+		compatible = "gpio-leds";
+
+		led-0 {
+			gpios = <&gpio 17 0>; /* GPIO_ACTIVE_HIGH */
+			color = <1>; /* LED_COLOR_ID_RED */
+			function = "status";
+			default-state = "off";
+		};
+
+		led-1 {
+			gpios = <&gpio 27 0>; /* GPIO_ACTIVE_HIGH */
+			color = <2>; /* LED_COLOR_ID_GREEN */
+			function = "status";
+			default-state = "off";
+		};
+
+		led-2 {
+			gpios = <&gpio 22 0>; /* GPIO_ACTIVE_HIGH */
+			color = <3>; /* LED_COLOR_ID_BLUE */
+			function = "status";
+			default-state = "off";
+		};
+	};
+
 	onewire {
 		compatible = "w1-gpio";
 		gpios = <&gpio 4 0>; /* GPIO_ACTIVE_HIGH */

@@ -1,7 +1,7 @@
 #ifndef SENSOR_HUB_RGB_LED_H
 #define SENSOR_HUB_RGB_LED_H
 
-#include <gpiod.h>
+#define RGB_CHANNEL_COUNT 3
 
 enum rgb_led_color {
 	RGB_LED_OFF,
@@ -12,8 +12,8 @@ enum rgb_led_color {
 };
 
 struct rgb_led {
-	struct gpiod_chip *chip;
-	struct gpiod_line_bulk lines;
+	int brightness_fds[RGB_CHANNEL_COUNT];
+	int lock_fd;
 };
 
 int rgb_led_open(struct rgb_led *led);
