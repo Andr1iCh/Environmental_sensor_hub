@@ -12,7 +12,8 @@ case "$1" in
 		if start-stop-daemon -K -t -q -p "$pidfile" -n "$name"; then
 			exit 0
 		fi
-		start-stop-daemon -S -q -o -b -m -p "$pidfile" -x "$daemon" -- --run 
+		# prevent the daemon from inheriting the lock descriptor
+    	start-stop-daemon -S -q -o -b -m -p "$pidfile" -x "$daemon" -- --run 9>&-
 		;;
 	stop)
 		start-stop-daemon -K -q -o -p "$pidfile" -n "$name"
