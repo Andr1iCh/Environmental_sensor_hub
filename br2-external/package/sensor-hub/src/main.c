@@ -1,5 +1,6 @@
 #include "bh1750.h"
 #include "bme280.h"
+#include "button.h"
 #include "ds18b20.h"
 
 #include <errno.h>
@@ -11,8 +12,12 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
+#include <stdint.h>
+#include <sys/signalfd.h>
+#include <sys/timerfd.h>
 #include <syslog.h>
 
 #define DEFAULT_CSV "/var/lib/sensor-hub-measurements.csv"
@@ -197,14 +202,86 @@ static int measure_and_log(const char *csv, bool service_mode)
 	return 0;
 }
 
+enum { STOP_EVENT, TIMER_EVENT, BUTTON_EVENT, EVENT_COUNT };
+
+static int run_sampling_loop(const char *csv, struct button *button,
+			     struct pollfd events[EVENT_COUNT])
+{
+	const short event_error_flags = POLLERR | POLLHUP | POLLNVAL;
+	uint64_t expirations;
+	ssize_t timer_bytes_read;
+	bool sample_now;
+	int press;
+
+	measure_and_log(csv, true);
+
+	for (;;) {
+		if (poll(events, EVENT_COUNT, -1) < 0) {
+			if (errno == EINTR) {
+				continue;
+			}
+
+			report_measurement_error("poll", true);
+			return 1;
+		}
+
+		if (events[STOP_EVENT].revents & POLLIN) {
+			return 0;
+		}
+
+		for (int event_index = 0; event_index < EVENT_COUNT; event_index++) {
+			if (events[event_index].revents & event_error_flags) {
+				syslog(LOG_ERR, "Unexpected error on a service event descriptor");
+				return 1;
+			}
+		}
+
+		sample_now = false;
+
+		if (events[TIMER_EVENT].revents & POLLIN) {
+			// reading the counter clears all pending timer ticks
+			timer_bytes_read = read(events[TIMER_EVENT].fd, &expirations,
+						sizeof(expirations));
+			if (timer_bytes_read < 0) {
+				report_measurement_error("timerfd read", true);
+				return 1;
+			}
+
+			sample_now = true;
+		}
+
+		if (events[BUTTON_EVENT].revents & POLLIN) {
+			press = button_read_press(button);
+			if (press < 0) {
+				report_measurement_error("GPIO23 button read", true);
+				return 1;
+			}
+
+			if (press > 0) {
+				sample_now = true;
+			}
+		}
+
+		if (sample_now) {
+			measure_and_log(csv, true);
+		}
+	}
+}
+
 static int run_service(const char *csv)
 {
-	const struct timespec pause = {.tv_sec = SAMPLE_INTERVAL_SECONDS, .tv_nsec = 0};
+	const struct itimerspec schedule = {.it_interval = {.tv_sec = SAMPLE_INTERVAL_SECONDS},
+					    .it_value = {.tv_sec = SAMPLE_INTERVAL_SECONDS}};
+	struct pollfd events[EVENT_COUNT] = {[STOP_EVENT] = {.fd = -1, .events = POLLIN},
+					     [TIMER_EVENT] = {.fd = -1, .events = POLLIN},
+					     [BUTTON_EVENT] = {.fd = -1, .events = POLLIN}};
+	struct button button = {0};
 	sigset_t stop_signals;
+	int result;
 
 	openlog("sensor-hub", LOG_PID, LOG_DAEMON);
 
-	// block SIGTERM and SIGINT so sigtimedwait() handles them between samples
+	// Block stop signals so poll() can receive them through signalfd.
 	sigemptyset(&stop_signals);
 	sigaddset(&stop_signals, SIGTERM);
 	sigaddset(&stop_signals, SIGINT);
@@ -214,19 +291,40 @@ static int run_service(const char *csv)
 		return 1;
 	}
 
-	for (;;) {
-		measure_and_log(csv, true);
-
-		if (sigtimedwait(&stop_signals, NULL, &pause) >= 0) {
-			return 0;
-		}
-
-		// EAGAIN means the sampling delay elapsed.
-		if (errno != EAGAIN && errno != EINTR) {
-			report_measurement_error("sigtimedwait", true);
-			return 1;
-		}
+	events[STOP_EVENT].fd = signalfd(-1, &stop_signals, SFD_CLOEXEC);
+	if (events[STOP_EVENT].fd < 0) {
+		report_measurement_error("signalfd", true);
+		return 1;
 	}
+
+	result = 1;
+	events[TIMER_EVENT].fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC);
+	if (events[TIMER_EVENT].fd < 0) {
+		report_measurement_error("timerfd_create", true);
+		goto close_stop;
+	}
+
+	if (timerfd_settime(events[TIMER_EVENT].fd, 0, &schedule, NULL) < 0) {
+		report_measurement_error("timerfd_settime", true);
+		goto close_timer;
+	}
+
+	events[BUTTON_EVENT].fd = button_open(&button);
+	if (events[BUTTON_EVENT].fd < 0) {
+		report_measurement_error("GPIO23 button unavailable", true);
+	}
+
+	result = run_sampling_loop(csv, &button, events);
+
+	if (events[BUTTON_EVENT].fd >= 0) {
+		button_close(&button);
+	}
+
+close_timer:
+	close(events[TIMER_EVENT].fd);
+close_stop:
+	close(events[STOP_EVENT].fd);
+	return result;
 }
 
 int main(int argc, char **argv)
