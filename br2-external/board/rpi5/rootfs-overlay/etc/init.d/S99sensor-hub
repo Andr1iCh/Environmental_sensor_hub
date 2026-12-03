@@ -1,6 +1,6 @@
 #!/bin/sh
 
-launcher=/usr/libexec/sensor-hub
+daemon=/usr/bin/sensor-hub
 name=sensor-hub
 pidfile=/run/sensor-hub.pid
 
@@ -12,8 +12,7 @@ case "$1" in
 		if start-stop-daemon -K -t -q -p "$pidfile" -n "$name"; then
 			exit 0
 		fi
-		# wait for NTP synchronization in the background without blocking system startup
-		start-stop-daemon -S -q -o -b -m -p "$pidfile" -x "$launcher"
+		start-stop-daemon -S -q -o -b -m -p "$pidfile" -x "$daemon" -- --run 
 		;;
 	stop)
 		start-stop-daemon -K -q -o -p "$pidfile" -n "$name"

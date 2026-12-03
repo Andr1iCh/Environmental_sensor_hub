@@ -2,6 +2,7 @@
 #include "bme280.h"
 #include "button.h"
 #include "ds18b20.h"
+#include "rgb_led.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -16,6 +17,7 @@
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <sys/inotify.h>
 #include <sys/signalfd.h>
 #include <sys/timerfd.h>
 #include <syslog.h>
@@ -23,6 +25,10 @@
 #define DEFAULT_CSV "/var/lib/sensor-hub-measurements.csv"
 #define CSV_HEADER "timestamp_utc,illuminance_lux,temperature,pressure_hpa,humidity_pct\n"
 #define SAMPLE_INTERVAL_SECONDS 10
+#define NTP_WAIT_SECONDS 60
+#define NTP_READY_FILE "/run/sensor-hub-time-ready"
+#define BLUE_PULSE_NS 300000000L
+#define NTP_BLINK_PHASE_NS 500000000L
 
 static int close_file_with_error(int fd)
 {
@@ -202,21 +208,117 @@ static int measure_and_log(const char *csv, bool service_mode)
 	return 0;
 }
 
-enum { STOP_EVENT, TIMER_EVENT, BUTTON_EVENT, EVENT_COUNT };
+enum {
+	STOP_EVENT,
+	SAMPLE_TIMER,
+	BUTTON_EVENT,
+	NTP_EVENT,
+	LED_TIMER,
+	NTP_BLINK_TIMER,
+	EVENT_COUNT
+};
 
-static int run_sampling_loop(const char *csv, struct button *button,
-			     struct pollfd events[EVENT_COUNT])
+struct service {
+	struct pollfd events[EVENT_COUNT];
+	struct button button;
+	struct rgb_led led;
+};
+
+static int arm_timer(int fd, time_t seconds, long nanoseconds, time_t interval)
 {
-	const short event_error_flags = POLLERR | POLLHUP | POLLNVAL;
+	const struct itimerspec schedule = {
+		.it_interval = {.tv_sec = interval},
+		.it_value = {.tv_sec = seconds, .tv_nsec = nanoseconds}
+	};
+
+	if (timerfd_settime(fd, 0, &schedule, NULL) < 0) {
+		report_measurement_error("timerfd_settime", true);
+		return -1;
+	}
+
+	return 0;
+}
+
+static int consume_timer(int fd)
+{
 	uint64_t expirations;
-	ssize_t timer_bytes_read;
-	bool sample_now;
+
+	// reading the timer counter clears all pending expirations
+	if (read(fd, &expirations, sizeof(expirations)) < 0) {
+		report_measurement_error("timerfd read", true);
+		return -1;
+	}
+
+	return 0;
+}
+
+static int set_service_color(struct rgb_led *led, enum rgb_led_color color)
+{
+	if (rgb_led_set(led, color) < 0) {
+		report_measurement_error("RGB output", true);
+		return -1;
+	}
+
+	return 0;
+}
+
+static int check_ntp(struct pollfd *event)
+{
+	char notifications[4096];
+
+	if (event->fd < 0) {
+		return 0;
+	}
+
+	if (event->revents & POLLIN) {
+		if (read(event->fd, notifications, sizeof(notifications)) < 0 &&
+		    errno != EAGAIN && errno != EINTR) {
+			report_measurement_error("NTP marker notifications", true);
+			return -1;
+		}
+	}
+
+	// directory events wake the loop but the marker confirms readiness
+	if (access(NTP_READY_FILE, F_OK) == 0) {
+		// poll ignores negative descriptors once the watch is closed
+		close(event->fd);
+		event->fd = -1;
+		return 1;
+	}
+
+	return 0;
+}
+
+static int run_sampling_loop(const char *csv, struct service *service)
+{
+	const struct itimerspec blink = {
+		.it_interval = {.tv_nsec = NTP_BLINK_PHASE_NS},
+		.it_value = {.tv_nsec = NTP_BLINK_PHASE_NS}
+	};
+	struct pollfd *events = service->events;
+	enum rgb_led_color idle_color = RGB_LED_YELLOW;
+	bool sampling_started = false;
+	bool sample_pending = false;
+	bool blue_active = false;
+	bool measurement_failed = false;
+	bool sample_timer_elapsed;
+	bool refresh_color = true;
+	int poll_timeout = 0;
+	int ntp_ready;
 	int press;
 
-	measure_and_log(csv, true);
+	if (arm_timer(events[SAMPLE_TIMER].fd, NTP_WAIT_SECONDS, 0, 0) < 0) {
+		return 1;
+	}
 
+	if (timerfd_settime(events[NTP_BLINK_TIMER].fd, 0, &blink, NULL) < 0) {
+		report_measurement_error("NTP blink timer", true);
+		return 1;
+	}
+
+	// the first poll does not block so an existing NTP marker is seen immediately
 	for (;;) {
-		if (poll(events, EVENT_COUNT, -1) < 0) {
+		if (poll(events, EVENT_COUNT, poll_timeout) < 0) {
 			if (errno == EINTR) {
 				continue;
 			}
@@ -224,106 +326,215 @@ static int run_sampling_loop(const char *csv, struct button *button,
 			report_measurement_error("poll", true);
 			return 1;
 		}
+		poll_timeout = -1;
 
 		if (events[STOP_EVENT].revents & POLLIN) {
 			return 0;
 		}
 
-		for (int event_index = 0; event_index < EVENT_COUNT; event_index++) {
-			if (events[event_index].revents & event_error_flags) {
+		for (int index = 0; index < EVENT_COUNT; index++) {
+			if (events[index].revents & (POLLERR | POLLHUP | POLLNVAL)) {
 				syslog(LOG_ERR, "Unexpected error on a service event descriptor");
 				return 1;
 			}
 		}
 
-		sample_now = false;
+		sample_timer_elapsed = (events[SAMPLE_TIMER].revents & POLLIN) != 0;
+		if (sample_timer_elapsed && consume_timer(events[SAMPLE_TIMER].fd) < 0) {
+			return 1;
+		}
 
-		if (events[TIMER_EVENT].revents & POLLIN) {
-			// reading the counter clears all pending timer ticks
-			timer_bytes_read = read(events[TIMER_EVENT].fd, &expirations,
-						sizeof(expirations));
-			if (timer_bytes_read < 0) {
-				report_measurement_error("timerfd read", true);
+		ntp_ready = check_ntp(&events[NTP_EVENT]);
+		if (ntp_ready < 0) {
+			return 1;
+		}
+		if (ntp_ready > 0) {
+			close(events[NTP_BLINK_TIMER].fd);
+			events[NTP_BLINK_TIMER].fd = -1;
+			idle_color = RGB_LED_GREEN;
+			refresh_color = true;
+		} else if (events[NTP_BLINK_TIMER].revents & POLLIN) {
+			if (consume_timer(events[NTP_BLINK_TIMER].fd) < 0) {
 				return 1;
 			}
+			if (idle_color == RGB_LED_YELLOW) {
+				idle_color = RGB_LED_OFF;
+			} else {
+				idle_color = RGB_LED_YELLOW;
+			}
+			refresh_color = true;
+		}
 
-			sample_now = true;
+		if (!sampling_started && (ntp_ready > 0 || sample_timer_elapsed)) {
+			if (ntp_ready == 0) {
+				syslog(LOG_WARNING, "NTP wait timed out; using current system time");
+			}
+			// reuse the startup timeout timer for periodic measurements
+			if (arm_timer(events[SAMPLE_TIMER].fd, SAMPLE_INTERVAL_SECONDS, 0,
+				      SAMPLE_INTERVAL_SECONDS) < 0) {
+				return 1;
+			}
+			sampling_started = true;
+			sample_pending = true;
+		} else if (sample_timer_elapsed) {
+			sample_pending = true;
 		}
 
 		if (events[BUTTON_EVENT].revents & POLLIN) {
-			press = button_read_press(button);
+			press = button_read_press(&service->button);
 			if (press < 0) {
 				report_measurement_error("GPIO23 button read", true);
 				return 1;
 			}
-
-			if (press > 0) {
-				sample_now = true;
+			if (press > 0 && sampling_started) {
+				sample_pending = true;
 			}
 		}
 
-		if (sample_now) {
-			measure_and_log(csv, true);
+		if (events[LED_TIMER].revents & POLLIN) {
+			if (consume_timer(events[LED_TIMER].fd) < 0) {
+				return 1;
+			}
+			blue_active = false;
+			refresh_color = true;
 		}
+
+		if (refresh_color && !blue_active && !measurement_failed) {
+			if (set_service_color(&service->led, idle_color) < 0) {
+				return 1;
+			}
+			refresh_color = false;
+		}
+
+		// defer pending measurements until the blue pulse finishes
+		if (!sample_pending || blue_active) {
+			continue;
+		}
+
+		sample_pending = false;
+		// keep the RGB LED dark before reading the light sensor
+		if (set_service_color(&service->led, RGB_LED_OFF) < 0) {
+			return 1;
+		}
+
+		measurement_failed = measure_and_log(csv, true) != 0;
+		if (measurement_failed) {
+			if (set_service_color(&service->led, RGB_LED_RED) < 0) {
+				return 1;
+			}
+			continue;
+		}
+
+		if (set_service_color(&service->led, RGB_LED_BLUE) < 0 ||
+		    arm_timer(events[LED_TIMER].fd, 0, BLUE_PULSE_NS, 0) < 0) {
+			return 1;
+		}
+		blue_active = true;
 	}
 }
 
-static int run_service(const char *csv)
+static int open_service_events(struct service *service)
 {
-	const struct itimerspec schedule = {.it_interval = {.tv_sec = SAMPLE_INTERVAL_SECONDS},
-					    .it_value = {.tv_sec = SAMPLE_INTERVAL_SECONDS}};
-	struct pollfd events[EVENT_COUNT] = {[STOP_EVENT] = {.fd = -1, .events = POLLIN},
-					     [TIMER_EVENT] = {.fd = -1, .events = POLLIN},
-					     [BUTTON_EVENT] = {.fd = -1, .events = POLLIN}};
-	struct button button = {0};
+	struct pollfd *events = service->events;
 	sigset_t stop_signals;
-	int result;
 
-	openlog("sensor-hub", LOG_PID, LOG_DAEMON);
-
-	// Block stop signals so poll() can receive them through signalfd.
+	// block stop signals so the event loop receives them through signalfd
 	sigemptyset(&stop_signals);
 	sigaddset(&stop_signals, SIGTERM);
 	sigaddset(&stop_signals, SIGINT);
 
 	if (sigprocmask(SIG_BLOCK, &stop_signals, NULL) < 0) {
 		report_measurement_error("sigprocmask", true);
-		return 1;
+		return -1;
 	}
 
 	events[STOP_EVENT].fd = signalfd(-1, &stop_signals, SFD_CLOEXEC);
 	if (events[STOP_EVENT].fd < 0) {
 		report_measurement_error("signalfd", true);
-		return 1;
+		return -1;
 	}
 
-	result = 1;
-	events[TIMER_EVENT].fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC);
-	if (events[TIMER_EVENT].fd < 0) {
+	events[SAMPLE_TIMER].fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC);
+	events[LED_TIMER].fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC);
+	events[NTP_BLINK_TIMER].fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC);
+	if (events[SAMPLE_TIMER].fd < 0 || events[LED_TIMER].fd < 0 ||
+	    events[NTP_BLINK_TIMER].fd < 0) {
 		report_measurement_error("timerfd_create", true);
-		goto close_stop;
+		return -1;
 	}
 
-	if (timerfd_settime(events[TIMER_EVENT].fd, 0, &schedule, NULL) < 0) {
-		report_measurement_error("timerfd_settime", true);
-		goto close_timer;
+	events[NTP_EVENT].fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+	if (events[NTP_EVENT].fd < 0 ||
+	    inotify_add_watch(events[NTP_EVENT].fd, "/run", IN_CREATE | IN_MOVED_TO) < 0) {
+		report_measurement_error("watch /run for the NTP marker", true);
+		return -1;
 	}
 
-	events[BUTTON_EVENT].fd = button_open(&button);
+	events[BUTTON_EVENT].fd = button_open(&service->button);
 	if (events[BUTTON_EVENT].fd < 0) {
 		report_measurement_error("GPIO23 button unavailable", true);
 	}
 
-	result = run_sampling_loop(csv, &button, events);
+	return 0;
+}
 
-	if (events[BUTTON_EVENT].fd >= 0) {
-		button_close(&button);
+static int run_service(const char *csv)
+{
+	struct service service = {0};
+	int result = 1;
+
+	openlog("sensor-hub", LOG_PID, LOG_DAEMON);
+
+	for (int index = 0; index < EVENT_COUNT; index++) {
+		service.events[index].fd = -1;
+		service.events[index].events = POLLIN;
 	}
 
-close_timer:
-	close(events[TIMER_EVENT].fd);
-close_stop:
-	close(events[STOP_EVENT].fd);
+	if (rgb_led_open(&service.led) < 0) {
+		report_measurement_error("RGB initialization", true);
+		return 1;
+	}
+
+	if (open_service_events(&service) == 0) {
+		result = run_sampling_loop(csv, &service);
+	}
+
+	if (set_service_color(&service.led, RGB_LED_OFF) < 0) {
+		result = 1;
+	}
+	rgb_led_close(&service.led);
+
+	if (service.events[BUTTON_EVENT].fd >= 0) {
+		button_close(&service.button);
+		service.events[BUTTON_EVENT].fd = -1;
+	}
+
+	for (int index = 0; index < EVENT_COUNT; index++) {
+		if (service.events[index].fd >= 0) {
+			close(service.events[index].fd);
+		}
+	}
+
+	return result;
+}
+
+static int run_once(const char *csv)
+{
+	struct rgb_led led;
+	int result;
+
+	// reserve the RGB outputs in the off state before reading in manual mode
+	if (rgb_led_open(&led) < 0) {
+		if (errno == EBUSY) {
+			fprintf(stderr, "RGB GPIOs are busy; stop the sensor-hub service before using --once.\n");
+		} else {
+			report_measurement_error("RGB initialization", false);
+		}
+		return 1;
+	}
+
+	result = measure_and_log(csv, false);
+	rgb_led_close(&led);
 	return result;
 }
 
@@ -343,7 +554,7 @@ int main(int argc, char **argv)
 	}
 
 	if (strcmp(argv[1], "--once") == 0) {
-		return measure_and_log(csv, false);
+		return run_once(csv);
 	}
 
 	return run_service(csv);
