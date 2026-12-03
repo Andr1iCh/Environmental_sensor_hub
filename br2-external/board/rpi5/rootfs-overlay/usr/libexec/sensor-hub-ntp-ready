@@ -1,0 +1,23 @@
+#!/bin/sh
+
+ready=/run/sensor-hub-time-ready
+event="$1"
+
+if [ "$event" = "step" ]; then
+    touch "$ready"
+    exit 0
+fi
+
+if [ "$event" = "stratum" ]; then
+
+    if [ -z "$stratum" ]; then
+        exit 0
+    fi
+
+    if [ "$stratum" -ge 1 ] && [ "$stratum" -le 15 ]; then
+        touch "$ready"
+    fi
+
+fi
+
+exit 0

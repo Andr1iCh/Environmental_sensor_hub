@@ -1,0 +1,37 @@
+#!/bin/sh
+
+iface=wlan0
+conf=/etc/wifi.conf
+wpa_pid="/run/wpa_supplicant.$iface.pid"
+dhcp_pid="/run/udhcpc.$iface.pid"
+
+case "$1" in
+	start)
+		[ -s "$conf" ] || exit 0
+		modprobe brcmfmac || exit 1
+
+		for attempt in 1 2 3 4 5; do
+			[ -d "/sys/class/net/$iface" ] && break
+			sleep 1
+		done
+		if [ ! -d "/sys/class/net/$iface" ]; then
+			printf 'Wi-Fi interface %s is unavailable\n' "$iface" >&2
+			exit 1
+		fi
+
+		start-stop-daemon -S -q -o -p "$wpa_pid" \
+			-x /usr/sbin/wpa_supplicant -- \
+			-B -D nl80211 -i "$iface" -c "$conf" -P "$wpa_pid" || exit 1
+
+		start-stop-daemon -S -q -o -p "$dhcp_pid" \
+			-x /sbin/udhcpc -- -b -i "$iface" -p "$dhcp_pid"
+		;;
+	stop)
+		start-stop-daemon -K -q -o -p "$dhcp_pid" -x /sbin/udhcpc
+		start-stop-daemon -K -q -o -p "$wpa_pid" -x /usr/sbin/wpa_supplicant
+		;;
+	*)
+		printf 'Usage: %s {start|stop}\n' "$0" >&2
+		exit 1
+		;;
+esac

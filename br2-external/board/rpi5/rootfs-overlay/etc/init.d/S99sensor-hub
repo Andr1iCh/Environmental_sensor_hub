@@ -1,0 +1,42 @@
+#!/bin/sh
+
+launcher=/usr/libexec/sensor-hub
+name=sensor-hub
+pidfile=/run/sensor-hub.pid
+
+exec 9>/run/lock/sensor-hub.lock
+flock -x 9 || exit 1
+
+case "$1" in
+	start)
+		if start-stop-daemon -K -t -q -p "$pidfile" -n "$name"; then
+			exit 0
+		fi
+		# wait for NTP synchronization in the background without blocking system startup
+		start-stop-daemon -S -q -o -b -m -p "$pidfile" -x "$launcher"
+		;;
+	stop)
+		start-stop-daemon -K -q -o -p "$pidfile" -n "$name"
+        if [ "$?" -ne 0 ]; then
+        exit 1
+        fi
+
+		timeout=10
+        # wait for the process to exit before removing the pid file
+		while start-stop-daemon -K -t -q -p "$pidfile" -n "$name"; do
+			if [ "$timeout" -eq 0 ]; then
+				echo "Failed to stop sensor-hub" >&2
+				exit 1
+			fi
+
+			sleep 1
+			timeout=$((timeout - 1))
+		done
+
+		rm -f "$pidfile"
+		;;
+	*)
+		echo "Usage: $0 {start|stop}" >&2
+		exit 1
+		;;
+esac

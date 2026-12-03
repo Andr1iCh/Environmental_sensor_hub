@@ -47,6 +47,7 @@ hardware/altium/PCBs/*.txt
 *.a
 *.so
 *.d
+!/br2-external/board/rpi5/rootfs-overlay/etc/init.d/
 *.elf
 cmake-build-*/
 compile_commands.json

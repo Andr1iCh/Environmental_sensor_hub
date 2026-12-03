@@ -1,0 +1,19 @@
+#!/bin/sh
+
+daemon=/usr/sbin/ntpd
+pidfile=/run/ntpd.pid
+
+case "$1" in
+	start)
+		# run ntpd in the background and notify sensor-hub when the clock is ready
+		start-stop-daemon -S -q -o -b -m -p "$pidfile" -x "$daemon" \
+		-- -n -p pool.ntp.org -S /usr/libexec/sensor-hub-ntp-ready
+		;;
+	stop)
+		start-stop-daemon -K -q -o -p "$pidfile" -x "$daemon"
+		;;
+	*)
+		echo "Usage: $0 {start|stop}" >&2
+		exit 1
+		;;
+esac
