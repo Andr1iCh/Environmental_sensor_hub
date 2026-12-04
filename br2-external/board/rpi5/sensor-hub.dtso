@@ -48,3 +48,8 @@
 		gpios = <&gpio 4 0>; /* GPIO_ACTIVE_HIGH */
 	};
 };
+
+&uart10 {
+	compatible = "arm,pl011-axi", "arm,pl011";
+	skip-init;
+};

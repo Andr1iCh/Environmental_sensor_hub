@@ -1,0 +1,4 @@
+arm_64bit=1
+enable_uart=1
+kernel=u-boot.bin
+disable_overscan=1
