@@ -2,6 +2,8 @@
 #include "bme280.h"
 #include "button.h"
 #include "ds18b20.h"
+#include "measurement_csv.h"
+#include "ntp_status.h"
 #include "rgb_led.h"
 
 #include <errno.h>
@@ -22,15 +24,11 @@
 #include <sys/timerfd.h>
 #include <syslog.h>
 
-#define DEFAULT_CSV "/data/sensor-hub/sensor-hub-measurements.csv"
-#define CSV_HEADER "timestamp_utc,illuminance_lux,temperature,pressure_hpa,humidity_pct\n"
 #define CSV_MAX_BYTES (8 * 1024 * 1024)
-#define CSV_ARCHIVE_COUNT 7
 #define CSV_ROTATED 1
 
 #define SAMPLE_INTERVAL_SECONDS 10
 #define NTP_WAIT_SECONDS 60
-#define NTP_READY_FILE "/run/sensor-hub-time-ready"
 #define BLUE_PULSE_NS 300000000L
 #define NTP_BLINK_PHASE_NS 500000000L
 
@@ -199,7 +197,7 @@ static int append_csv(const char *path, double lux, double temperature_celsius,
 	}
 
 	// keep a stable lock while rotation replaces the active CSV file
-	lock_fd = open(DEFAULT_CSV ".lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+	lock_fd = open(CSV_LOCK_PATH, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
 	if (lock_fd < 0) {
 		return -1;
 	}
@@ -368,6 +366,7 @@ static int run_sampling_loop(const char *csv, struct service *service)
 	bool refresh_color = true;
 	int poll_timeout = 0;
 	int ntp_ready;
+	int timeout_fd;
 	int press;
 
 	if (arm_timer(events[SAMPLE_TIMER].fd, NTP_WAIT_SECONDS, 0, 0) < 0) {
@@ -429,14 +428,22 @@ static int run_sampling_loop(const char *csv, struct service *service)
 		}
 
 		if (!sampling_started && (ntp_ready > 0 || sample_timer_elapsed)) {
-			if (ntp_ready == 0) {
-				syslog(LOG_WARNING, "NTP wait timed out; using current system time");
-			}
 			// reuse the startup timeout timer for periodic measurements
 			if (arm_timer(events[SAMPLE_TIMER].fd, SAMPLE_INTERVAL_SECONDS, 0,
 				      SAMPLE_INTERVAL_SECONDS) < 0) {
 				return 1;
 			}
+			if (ntp_ready == 0) {
+				syslog(LOG_WARNING, "NTP wait timed out; using current system time");
+
+				timeout_fd = open(NTP_TIMEOUT_FILE, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+				if (timeout_fd < 0) {
+					report_measurement_error("NTP timeout marker", true);
+				} else {
+					close(timeout_fd);
+				}
+			}
+
 			sampling_started = true;
 			sample_pending = true;
 		} else if (sample_timer_elapsed) {
@@ -558,8 +565,16 @@ static int run_service(const char *csv)
 		return 1;
 	}
 
+	if (unlink(NTP_TIMEOUT_FILE) < 0 && errno != ENOENT) {
+		report_measurement_error("remove previous NTP timeout marker", true);
+	}
+
 	if (open_service_events(&service) == 0) {
 		result = run_sampling_loop(csv, &service);
+	}
+
+	if (unlink(NTP_TIMEOUT_FILE) < 0 && errno != ENOENT) {
+		report_measurement_error("remove NTP timeout marker", true);
 	}
 
 	if (set_service_color(&service.led, RGB_LED_OFF) < 0) {

@@ -1,0 +1,25 @@
+#!/bin/sh
+
+daemon=/usr/sbin/httpd
+pidfile=/run/sensor-hub-httpd.pid
+webroot=/var/www/sensor-hub
+csv_lock=/run/lock/sensor-hub-csv.lock
+
+case "$1" in
+	start)
+		if ! touch "$csv_lock" || ! chmod 0644 "$csv_lock"; then
+			logger -p daemon.err -t sensor-hub-httpd "failed to prepare the CSV lock"
+			exit 1
+		fi
+
+		start-stop-daemon -S -q -o -b -m -p "$pidfile" -x "$daemon" \
+			-- -f -p 80 -u nobody:nobody -h "$webroot"
+		;;
+	stop)
+		start-stop-daemon -K -q -o -p "$pidfile" -x "$daemon"
+		;;
+	*)
+		echo "Usage: $0 {start|stop}" >&2
+		exit 1
+		;;
+esac

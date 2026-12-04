@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="uk">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Environmental Sensor Hub</title>
+    <script src="/live.js" defer></script>
+</head>
+<body>
+    <main>
+        <h1>Environmental Sensor Hub</h1>
+        <p id="ntp-status" role="status">Перевіряємо синхронізацію NTP…</p>
+        <p id="data-status" role="status">Завантажуємо останнє вимірювання…</p>
+        <dl id="measurement" hidden>
+            <dt>Час вимірювання (UTC)</dt>
+            <dd id="timestamp"></dd>
+            <dt>Освітленість</dt>
+            <dd id="illuminance"></dd>
+            <dt>Температура</dt>
+            <dd id="temperature"></dd>
+            <dt>Тиск</dt>
+            <dd id="pressure"></dd>
+            <dt>Вологість</dt>
+            <dd id="humidity"></dd>
+        </dl>
+    </main>
+</body>
+</html>

@@ -1,2 +1,7 @@
 CONFIG_NTPD=y
 # CONFIG_FEATURE_NTPD_SERVER is not set
+CONFIG_HTTPD=y
+CONFIG_FEATURE_HTTPD_CGI=y
+# BusyBox needs this option to serve / as index.html with CGI enabled
+CONFIG_FEATURE_HTTPD_BASIC_AUTH=y
+CONFIG_FEATURE_HTTPD_SETUID=y

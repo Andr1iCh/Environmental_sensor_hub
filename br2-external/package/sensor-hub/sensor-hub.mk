@@ -9,6 +9,7 @@ endef
 
 define SENSOR_HUB_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/sensor-hub $(TARGET_DIR)/usr/bin/sensor-hub
+	$(INSTALL) -D -m 0755 $(@D)/measurement-http $(TARGET_DIR)/var/www/sensor-hub/cgi-bin/measurements
 endef
 
 $(eval $(generic-package))
