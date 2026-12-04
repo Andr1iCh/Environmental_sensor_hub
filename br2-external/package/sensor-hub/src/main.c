@@ -22,7 +22,7 @@
 #include <sys/timerfd.h>
 #include <syslog.h>
 
-#define DEFAULT_CSV "/var/lib/sensor-hub-measurements.csv"
+#define DEFAULT_CSV "/data/sensor-hub/sensor-hub-measurements.csv"
 #define CSV_HEADER "timestamp_utc,illuminance_lux,temperature,pressure_hpa,humidity_pct\n"
 #define SAMPLE_INTERVAL_SECONDS 10
 #define NTP_WAIT_SECONDS 60

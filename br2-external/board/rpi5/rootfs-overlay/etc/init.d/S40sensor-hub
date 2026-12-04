@@ -12,6 +12,17 @@ case "$1" in
 		if start-stop-daemon -K -t -q -p "$pidfile" -n "$name"; then
 			exit 0
 		fi
+		
+		if ! mountpoint -q /data; then
+			logger -p daemon.err -t sensor-hub "/data is not mounted; measurement logging was not started"
+			exit 1
+		fi
+
+		if ! mkdir -p /data/sensor-hub; then
+			logger -p daemon.err -t sensor-hub "failed to create /data/sensor-hub"
+			exit 1
+		fi
+		
 		# prevent the daemon from inheriting the lock descriptor
     	start-stop-daemon -S -q -o -b -m -p "$pidfile" -x "$daemon" -- --run 9>&-
 		;;
