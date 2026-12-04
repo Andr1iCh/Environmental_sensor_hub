@@ -24,6 +24,10 @@
 
 #define DEFAULT_CSV "/data/sensor-hub/sensor-hub-measurements.csv"
 #define CSV_HEADER "timestamp_utc,illuminance_lux,temperature,pressure_hpa,humidity_pct\n"
+#define CSV_MAX_BYTES (8 * 1024 * 1024)
+#define CSV_ARCHIVE_COUNT 7
+#define CSV_ROTATED 1
+
 #define SAMPLE_INTERVAL_SECONDS 10
 #define NTP_WAIT_SECONDS 60
 #define NTP_READY_FILE "/run/sensor-hub-time-ready"
@@ -63,8 +67,26 @@ static int check_csv_header(int fd)
 	return 0;
 }
 
-static int append_csv(const char *path, double lux, double temperature_celsius,
-		      double pressure_hectopascals, double humidity_percent)
+static int rotate_csv(void)
+{
+	char source[sizeof(DEFAULT_CSV) + 16];
+	char destination[sizeof(DEFAULT_CSV) + 16];
+
+	// move the oldest archives first so newer ones are not overwritten
+	for (int archive = CSV_ARCHIVE_COUNT; archive > 1; archive--) {
+		snprintf(source, sizeof(source), "%s.%d", DEFAULT_CSV, archive - 1);
+		snprintf(destination, sizeof(destination), "%s.%d", DEFAULT_CSV, archive);
+
+		if (rename(source, destination) < 0 && errno != ENOENT) {
+			return -1;
+		}
+	}
+
+	return rename(DEFAULT_CSV, DEFAULT_CSV ".1");
+}
+
+static int append_csv_record(const char *path, double lux, double temperature_celsius,
+			     double pressure_hectopascals, double humidity_percent, bool rotate)
 {
 	struct stat info;
 	struct tm utc;
@@ -105,7 +127,7 @@ static int append_csv(const char *path, double lux, double temperature_celsius,
 	}
 
 	// keep the header check and append under the same lock
-	if (flock(fd, LOCK_EX) < 0) {
+	if (!rotate && flock(fd, LOCK_EX | LOCK_NB) < 0) {
 		return close_file_with_error(fd);
 	}
 
@@ -139,6 +161,14 @@ static int append_csv(const char *path, double lux, double temperature_celsius,
 		return close_file_with_error(fd);
 	}
 
+	if (rotate && info.st_size > CSV_MAX_BYTES - length) {
+		if (close(fd) < 0 || rotate_csv() < 0) {
+			return -1;
+		}
+
+		return CSV_ROTATED;
+	}
+
 	written = write(fd, record, length);
 
 	if (written == length) {
@@ -155,6 +185,39 @@ static int append_csv(const char *path, double lux, double temperature_celsius,
 	}
 
 	return close_file_with_error(fd);
+}
+
+static int append_csv(const char *path, double lux, double temperature_celsius,
+		      double pressure_hectopascals, double humidity_percent)
+{
+	int lock_fd;
+	int result;
+
+	if (strcmp(path, DEFAULT_CSV) != 0) {
+		return append_csv_record(path, lux, temperature_celsius, pressure_hectopascals,
+					 humidity_percent, false);
+	}
+
+	// keep a stable lock while rotation replaces the active CSV file
+	lock_fd = open(DEFAULT_CSV ".lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+	if (lock_fd < 0) {
+		return -1;
+	}
+
+	if (flock(lock_fd, LOCK_EX | LOCK_NB) < 0) {
+		return close_file_with_error(lock_fd);
+	}
+
+	do {
+		result = append_csv_record(path, lux, temperature_celsius, pressure_hectopascals,
+					   humidity_percent, true);
+	} while (result == CSV_ROTATED);
+
+	if (result < 0) {
+		return close_file_with_error(lock_fd);
+	}
+
+	return close(lock_fd);
 }
 
 static void report_measurement_error(const char *source, bool service_mode)
