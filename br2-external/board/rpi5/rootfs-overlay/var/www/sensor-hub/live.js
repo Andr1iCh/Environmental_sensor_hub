@@ -27,11 +27,18 @@ function showNtpStatus(status) {
 const charts = document.getElementById("charts");
 const historyStatus = document.getElementById("history-status");
 const refreshHistory = document.getElementById("refresh-history");
+const refreshStatus = document.getElementById("history-refresh-status");
 const rangeButtons = document.querySelectorAll("[data-range]");
 const metricIds = ["illuminance", "temperature", "pressure", "humidity"];
-const liveWindowMs = 15 * 60 * 1000;
 const hourMs = 60 * 60 * 1000;
-const historyWindows = { "1h": hourMs, "24h": 24 * hourMs, "7d": 7 * 24 * hourMs };
+const historyWindows = {
+    "15m": hourMs / 4,
+    "1h": hourMs,
+    "24h": 24 * hourMs,
+    "7d": 7 * 24 * hourMs
+};
+const historyRefreshIntervals = { "15m": 60000, "1h": 10000, "24h": 60000, "7d": 60000 };
+const liveRetryMs = 5000;
 const numberLabel = new Intl.NumberFormat("en-GB", { maximumSignificantDigits: 7, useGrouping: false });
 const timestampLabel = new Intl.DateTimeFormat("en-GB", {
     year: "numeric", month: "short", day: "2-digit",
@@ -46,11 +53,15 @@ const dayHourLabel = new Intl.DateTimeFormat("en-GB", {
 const dateLabel = new Intl.DateTimeFormat("en-GB", {
     day: "2-digit", month: "short"
 });
-let currentRange = "live";
-let liveRows = [];
+let currentRange = "15m";
+let latestReading = "";
+let lastHistoryReading = "";
 let historyRows = [];
 let historyEnd = 0;
 let historyRequest;
+let historyTimer;
+let nextHistoryRefresh = 0;
+let historyFailed = false;
 
 function readCsv(csv) {
     const rows = [];
@@ -71,9 +82,8 @@ function readCsv(csv) {
 function showMeasurement(csv) {
     const [row] = readCsv(csv);
     if (!row) {
-        if (liveRows.length === 0) {
-            dataStatus.textContent = "No readings yet.";
-        }
+        dataStatus.textContent = "No readings yet.";
+        latestReading = "";
         return;
     }
 
@@ -84,19 +94,7 @@ function showMeasurement(csv) {
         document.getElementById(metric).textContent = row.fields[index + 1];
     });
     dataStatus.textContent = "";
-
-    const previous = liveRows.at(-1);
-    if (previous && previous.fields.join(",") === row.fields.join(",")) {
-        return;
-    }
-    if (previous && (row.time < previous.time || row.time - previous.time > liveWindowMs)) {
-        liveRows = [];
-    }
-    liveRows.push(row);
-    liveRows = liveRows.filter(point => point.time > row.time - liveWindowMs);
-    if (currentRange === "live") {
-        drawCharts();
-    }
+    latestReading = row.fields.join(",");
 }
 
 function plotPoints(rows, metric, maxBuckets) {
@@ -196,20 +194,15 @@ function drawChart(canvas, rows, metric, from, until, formatTime, palette) {
 }
 
 function drawCharts() {
-    const isLive = currentRange === "live";
-    const rows = isLive ? liveRows : historyRows;
-    charts.hidden = rows.length === 0;
+    charts.hidden = historyRows.length === 0;
     if (charts.hidden) {
-        if (isLive) historyStatus.textContent = "Waiting for the first reading.";
         return;
     }
 
-    const until = isLive ? rows.at(-1).time : historyEnd;
-    const from = until - (isLive ? liveWindowMs : historyWindows[currentRange]);
+    const from = historyEnd - historyWindows[currentRange];
     let formatTime = hourLabel;
     if (currentRange === "24h") formatTime = dayHourLabel;
     if (currentRange === "7d") formatTime = dateLabel;
-    if (isLive) historyStatus.textContent = "Live readings collected since this page opened, up to 15 minutes.";
     const styles = getComputedStyle(charts);
     const palette = {
         accent: styles.getPropertyValue("--accent").trim(),
@@ -218,15 +211,44 @@ function drawCharts() {
         font: styles.getPropertyValue("--mono").trim()
     };
     metricIds.forEach((metric, index) => {
-        drawChart(document.getElementById(metric + "-chart"), rows, index, from, until, formatTime, palette);
+        const canvas = document.getElementById(metric + "-chart");
+        drawChart(canvas, historyRows, index, from, historyEnd, formatTime, palette);
     });
 }
 
-async function loadHistory(range) {
+function updateRefreshStatus() {
+    refreshHistory.disabled = Boolean(historyRequest);
+    refreshStatus.dataset.live = String(currentRange === "15m");
+    if (currentRange === "15m") {
+        refreshStatus.textContent = "Live";
+    } else if (historyRequest) {
+        refreshStatus.textContent = "Updating…";
+    } else {
+        const seconds = Math.max(0, Math.ceil((nextHistoryRefresh - Date.now()) / 1000));
+        refreshStatus.textContent = "Next in " + seconds + "s";
+    }
+}
+
+function scheduleHistoryRefresh(delay) {
+    nextHistoryRefresh = Date.now() + delay;
+    historyTimer = setTimeout(loadHistory, delay);
+}
+
+async function loadHistory() {
+    if (historyRequest) {
+        return;
+    }
+    clearTimeout(historyTimer);
+    const range = currentRange;
+    const readingAtStart = latestReading;
     const controller = new AbortController();
     historyRequest = controller;
     const timeout = setTimeout(() => controller.abort(), 12000);
-    historyStatus.textContent = "Loading measurement history…";
+    updateRefreshStatus();
+
+    if (historyRows.length === 0) {
+        historyStatus.textContent = "Loading measurement history…";
+    }
 
     try {
         const response = await fetch("/cgi-bin/measurements?range=" + range, {
@@ -237,19 +259,40 @@ async function loadHistory(range) {
         const rows = readCsv(await response.text());
         if (historyRequest !== controller) return;
 
+        // check the newest row before sorting in case the hub clock stepped backwards
+        lastHistoryReading = readingAtStart;
+        if (rows.at(-1)?.fields.join(",") === latestReading) {
+            lastHistoryReading = latestReading;
+        }
+
         rows.sort((first, second) => first.time - second.time);
-        historyEnd = Math.max(Date.now(), rows.at(-1)?.time ?? 0);
+        const serverEnd = Date.parse(response.headers.get("X-Sensor-Hub-History-End"));
+        historyEnd = serverEnd;
+        if (!Number.isFinite(historyEnd)) {
+            historyEnd = Math.max(Date.now(), rows.at(-1)?.time ?? 0);
+        }
         const from = historyEnd - historyWindows[range];
-        historyRows = rows.filter(row => row.time >= from);
+        historyRows = rows.filter(row => row.time >= from && row.time <= historyEnd);
         historyStatus.textContent = historyRows.length ? "" : "No readings in this period.";
+        historyFailed = false;
         drawCharts();
     } catch {
         if (historyRequest === controller) {
-            historyStatus.textContent = "History is temporarily unavailable. Select Refresh to retry.";
+            historyFailed = true;
+            historyStatus.textContent = "History is temporarily unavailable. Retrying…";
         }
     } finally {
         clearTimeout(timeout);
-        if (historyRequest === controller) historyRequest = undefined;
+        if (historyRequest === controller) {
+            historyRequest = undefined;
+            let delay = historyRefreshIntervals[range];
+            if (range === "15m" && historyFailed) {
+                delay = liveRetryMs;
+            }
+            // the quiet refresh also catches identical rows written in the same second
+            scheduleHistoryRefresh(delay);
+            updateRefreshStatus();
+        }
     }
 }
 
@@ -258,20 +301,32 @@ function selectRange(range) {
     historyRequest = undefined;
     currentRange = range;
     historyRows = [];
-    refreshHistory.hidden = range === "live";
+    historyFailed = false;
+
+    const url = new URL(window.location.href);
+    url.searchParams.set("range", range);
+    window.history.replaceState(null, "", url);
+
     rangeButtons.forEach(button => {
         button.setAttribute("aria-pressed", String(button.dataset.range === range));
     });
     drawCharts();
-    if (range !== "live") loadHistory(range);
+    loadHistory();
 }
 
 rangeButtons.forEach(button => {
     button.addEventListener("click", () => selectRange(button.dataset.range));
 });
-refreshHistory.addEventListener("click", () => selectRange(currentRange));
+refreshHistory.addEventListener("click", loadHistory);
 new ResizeObserver(drawCharts).observe(charts);
-drawCharts();
+setInterval(updateRefreshStatus, 1000);
+
+const requestedRange = new URL(window.location.href).searchParams.get("range");
+if (Object.hasOwn(historyWindows, requestedRange)) {
+    selectRange(requestedRange);
+} else {
+    selectRange(currentRange);
+}
 
 async function pollMeasurements() {
     const controller = new AbortController();
@@ -289,6 +344,9 @@ async function pollMeasurements() {
             await response.text();
         } else {
             showMeasurement(await response.text());
+            if (currentRange === "15m" && latestReading !== lastHistoryReading && !historyFailed) {
+                loadHistory();
+            }
         }
     } catch {
         showNtpStatus(null);

@@ -15,7 +15,8 @@
 #define CSV_FILE_COUNT (CSV_ARCHIVE_COUNT + 1)
 #define CSV_ROW_SIZE 400
 #define UTC_TIMESTAMP_LENGTH 20
-#define SECONDS_PER_HOUR (60 * 60)
+#define SECONDS_PER_MINUTE 60
+#define SECONDS_PER_HOUR (60 * SECONDS_PER_MINUTE)
 #define SECONDS_PER_DAY (24 * SECONDS_PER_HOUR)
 #define REQUEST_TIMEOUT_SECONDS 10
 
@@ -286,6 +287,8 @@ int main(void)
 
 	if (query == NULL || *query == '\0' || strcmp(query, "range=latest") == 0) {
 		range_seconds = 0;
+	} else if (strcmp(query, "range=15m") == 0) {
+		range_seconds = 15 * SECONDS_PER_MINUTE;
 	} else if (strcmp(query, "range=1h") == 0) {
 		range_seconds = SECONDS_PER_HOUR;
 	} else if (strcmp(query, "range=24h") == 0) {
@@ -293,7 +296,7 @@ int main(void)
 	} else if (strcmp(query, "range=7d") == 0) {
 		range_seconds = 7 * SECONDS_PER_DAY;
 	} else {
-		return respond_error("400 Bad Request", "Use range=latest, range=1h, range=24h or range=7d.");
+		return respond_error("400 Bad Request", "Use range=latest, range=15m, range=1h, range=24h or range=7d.");
 	}
 
 	if (range_seconds > 0) {
@@ -315,6 +318,7 @@ int main(void)
 	}
 
 	send_headers("200 OK", "text/csv; charset=utf-8");
+	printf("X-Sensor-Hub-History-End: %s\r\n", until);
 	printf("\r\n%s", CSV_HEADER);
 
 	send_history(files, from, until);

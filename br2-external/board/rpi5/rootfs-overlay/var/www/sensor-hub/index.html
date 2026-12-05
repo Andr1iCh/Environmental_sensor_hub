@@ -38,12 +38,15 @@
                 <h2 id="history-heading">Measurement history <small>Local time</small></h2>
                 <div class="controls">
                     <div class="ranges" role="group" aria-label="Chart range">
-                        <button type="button" data-range="live" aria-pressed="true">Live</button>
+                        <button type="button" data-range="15m" aria-pressed="true">15 min</button>
                         <button type="button" data-range="1h" aria-pressed="false">1 hour</button>
                         <button type="button" data-range="24h" aria-pressed="false">24 hours</button>
                         <button type="button" data-range="7d" aria-pressed="false">7 days</button>
                     </div>
-                    <button type="button" id="refresh-history" hidden>Refresh</button>
+                    <div class="refresh-controls">
+                        <span id="history-refresh-status" class="refresh-status" data-live="true">Live</span>
+                        <button type="button" id="refresh-history">Refresh</button>
+                    </div>
                 </div>
             </div>
             <p id="history-status" class="feedback" role="status"></p>
