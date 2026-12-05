@@ -4,47 +4,269 @@ const pollIntervalMs = 2000;
 const requestTimeoutMs = 5000;
 const ntpStatus = document.getElementById("ntp-status");
 const dataStatus = document.getElementById("data-status");
-const measurement = document.getElementById("measurement");
+
+const ntpDetail = document.getElementById("ntp-detail");
+const ntpMessages = {
+    synchronized: "Clock synchronized.",
+    timeout: "The NTP wait timed out. The hub is measuring using system time, which may be inaccurate.",
+    pending: "Waiting for NTP synchronization.",
+    unavailable: "NTP status is unavailable."
+};
 
 function showNtpStatus(status) {
-    switch (status) {
-        case "synchronized":
-            ntpStatus.textContent = "Годинник синхронізовано через NTP.";
-            break;
-        case "timeout":
-            ntpStatus.textContent = "NTP не відповів вчасно. Хаб вимірює за системним часом, який може бути неточним.";
-            break;
-        case "pending":
-            ntpStatus.textContent = "Синхронізація NTP ще не підтверджена.";
-            break;
-        default:
-            ntpStatus.textContent = "Стан синхронізації NTP недоступний.";
-    }
-}
-
-function showMeasurement(csv) {
-    const lines = csv.trimEnd().split("\n");
-
-    if (lines.length === 1) {
-        measurement.hidden = true;
-        dataStatus.textContent = "Вимірювань ще немає.";
+    const state = Object.hasOwn(ntpMessages, status) ? status : "unavailable";
+    if (ntpStatus.dataset.state === state) {
         return;
     }
 
-    const fields = lines[1].trim().split(",");
-    if (fields.length !== 5) {
-        throw new Error("Invalid measurement CSV");
+    ntpStatus.dataset.state = state;
+    ntpStatus.title = ntpMessages[state];
+    ntpDetail.textContent = ntpMessages[state];
+}
+
+const charts = document.getElementById("charts");
+const historyStatus = document.getElementById("history-status");
+const refreshHistory = document.getElementById("refresh-history");
+const rangeButtons = document.querySelectorAll("[data-range]");
+const metricIds = ["illuminance", "temperature", "pressure", "humidity"];
+const liveWindowMs = 15 * 60 * 1000;
+const historyWindows = { "24h": 86400000, "7d": 7 * 86400000 };
+const numberLabel = new Intl.NumberFormat("en-GB", { maximumSignificantDigits: 7, useGrouping: false });
+const hourLabel = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "UTC", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+});
+const dayHourLabel = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "UTC", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+});
+const dateLabel = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "UTC", day: "2-digit", month: "short"
+});
+let currentRange = "live";
+let liveRows = [];
+let historyRows = [];
+let historyEnd = 0;
+let historyRequest;
+
+function readCsv(csv) {
+    const rows = [];
+    for (const line of csv.trimEnd().split("\n").slice(1)) {
+        const fields = line.trim().split(",");
+        if (fields.length !== 5 || fields.some(field => field === "")) {
+            continue;
+        }
+        const time = Date.parse(fields[0]);
+        const values = fields.slice(1).map(Number);
+        if (Number.isFinite(time) && values.every(Number.isFinite)) {
+            rows.push({ time, values, fields });
+        }
+    }
+    return rows;
+}
+
+function showMeasurement(csv) {
+    const [row] = readCsv(csv);
+    if (!row) {
+        if (liveRows.length === 0) {
+            dataStatus.textContent = "No readings yet.";
+        }
+        return;
     }
 
-    const [timestamp, illuminance, temperature, pressure, humidity] = fields;
-    document.getElementById("timestamp").textContent = timestamp;
-    document.getElementById("illuminance").textContent = illuminance + " лк";
-    document.getElementById("temperature").textContent = temperature + " °C";
-    document.getElementById("pressure").textContent = pressure + " гПа";
-    document.getElementById("humidity").textContent = humidity + " %";
-    measurement.hidden = false;
-    dataStatus.textContent = "Останнє записане вимірювання";
+    const timestamp = document.getElementById("timestamp");
+    timestamp.dateTime = row.fields[0];
+    timestamp.textContent = row.fields[0].replace("T", " ");
+    metricIds.forEach((metric, index) => {
+        document.getElementById(metric).textContent = row.fields[index + 1];
+    });
+    dataStatus.textContent = "";
+
+    const previous = liveRows.at(-1);
+    if (previous && previous.fields.join(",") === row.fields.join(",")) {
+        return;
+    }
+    if (previous && (row.time < previous.time || row.time - previous.time > liveWindowMs)) {
+        liveRows = [];
+    }
+    liveRows.push(row);
+    liveRows = liveRows.filter(point => point.time > row.time - liveWindowMs);
+    if (currentRange === "live") {
+        drawCharts();
+    }
 }
+
+function plotPoints(rows, metric, maxBuckets) {
+    if (rows.length <= maxBuckets * 2) {
+        return rows;
+    }
+
+    // retain the minimum and maximum in each bucket so brief spikes stay visible
+    const points = [rows[0]];
+    for (let bucket = 0; bucket < maxBuckets; bucket++) {
+        const first = 1 + Math.floor(bucket * (rows.length - 2) / maxBuckets);
+        const end = 1 + Math.floor((bucket + 1) * (rows.length - 2) / maxBuckets);
+        let low = first;
+        let high = first;
+        for (let index = first + 1; index < end; index++) {
+            if (rows[index].values[metric] < rows[low].values[metric]) low = index;
+            if (rows[index].values[metric] > rows[high].values[metric]) high = index;
+        }
+        points.push(rows[Math.min(low, high)]);
+        if (low !== high) points.push(rows[Math.max(low, high)]);
+    }
+    points.push(rows.at(-1));
+    return points;
+}
+
+function drawChart(canvas, rows, metric, from, until, formatTime, palette) {
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (!width || !height) return;
+    const pixelRatio = window.devicePixelRatio || 1;
+    canvas.width = Math.round(width * pixelRatio);
+    canvas.height = Math.round(height * pixelRatio);
+    const context = canvas.getContext("2d");
+    context.scale(pixelRatio, pixelRatio);
+    const labelSize = Number.parseFloat(getComputedStyle(canvas).fontSize);
+    const labelScale = labelSize / 11;
+    context.font = labelSize + "px " + palette.font;
+
+    const left = Math.round(62 * labelScale);
+    const right = width - Math.round(12 * labelScale);
+    const top = Math.round(12 * labelScale);
+    const bottom = height - Math.round(25 * labelScale);
+    if (right <= left) return;
+    const points = plotPoints(rows, metric, Math.max(1, Math.floor((right - left) / 2)));
+    let min = Infinity;
+    let max = -Infinity;
+    for (const point of points) {
+        min = Math.min(min, point.values[metric]);
+        max = Math.max(max, point.values[metric]);
+    }
+    const padding = Math.max((max - min) * 0.08, Math.abs(max) * 0.0001, 0.01);
+    min -= padding;
+    max += padding;
+
+    context.fillStyle = palette.muted;
+    context.strokeStyle = palette.border;
+    context.textBaseline = "middle";
+    for (let index = 0; index <= 2; index++) {
+        const y = top + index * (bottom - top) / 2;
+        context.beginPath();
+        context.moveTo(left, y);
+        context.lineTo(right, y);
+        context.stroke();
+        context.fillText(numberLabel.format(max - index * (max - min) / 2), 0, y, left - 5);
+    }
+
+    context.textBaseline = "top";
+    const firstLabel = formatTime.format(from);
+    const middleLabel = formatTime.format(from + (until - from) / 2);
+    const lastLabel = formatTime.format(until);
+    context.fillText(firstLabel, left, bottom + 6);
+    const edgeWidth = Math.max(context.measureText(firstLabel).width, context.measureText(lastLabel).width);
+    if (right - left > 2 * edgeWidth + context.measureText(middleLabel).width + 16) {
+        context.textAlign = "center";
+        context.fillText(middleLabel, (left + right) / 2, bottom + 6);
+    }
+    context.textAlign = "right";
+    context.fillText(lastLabel, right, bottom + 6);
+
+    context.beginPath();
+    context.strokeStyle = palette.accent;
+    context.fillStyle = palette.accent;
+    context.lineWidth = 1.6;
+    points.forEach((point, index) => {
+        const x = left + (point.time - from) / (until - from) * (right - left);
+        const y = top + (max - point.values[metric]) / (max - min) * (bottom - top);
+        if (points.length === 1) {
+            context.arc(x, y, 2.5, 0, 2 * Math.PI);
+            context.fill();
+        } else if (index === 0) {
+            context.moveTo(x, y);
+        } else {
+            context.lineTo(x, y);
+        }
+    });
+    context.stroke();
+}
+
+function drawCharts() {
+    const isLive = currentRange === "live";
+    const rows = isLive ? liveRows : historyRows;
+    charts.hidden = rows.length === 0;
+    if (charts.hidden) {
+        if (isLive) historyStatus.textContent = "Waiting for the first reading.";
+        return;
+    }
+
+    const until = isLive ? rows.at(-1).time : historyEnd;
+    const from = until - (isLive ? liveWindowMs : historyWindows[currentRange]);
+    let formatTime = hourLabel;
+    if (currentRange === "24h") formatTime = dayHourLabel;
+    if (currentRange === "7d") formatTime = dateLabel;
+    if (isLive) historyStatus.textContent = "Live readings collected since this page opened, up to 15 minutes.";
+    const styles = getComputedStyle(charts);
+    const palette = {
+        accent: styles.getPropertyValue("--accent").trim(),
+        border: styles.getPropertyValue("--border").trim(),
+        muted: styles.getPropertyValue("--muted").trim(),
+        font: styles.getPropertyValue("--mono").trim()
+    };
+    metricIds.forEach((metric, index) => {
+        drawChart(document.getElementById(metric + "-chart"), rows, index, from, until, formatTime, palette);
+    });
+}
+
+async function loadHistory(range) {
+    const controller = new AbortController();
+    historyRequest = controller;
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    historyStatus.textContent = "Loading measurement history…";
+
+    try {
+        const response = await fetch("/cgi-bin/measurements?range=" + range, {
+            cache: "no-store",
+            signal: controller.signal
+        });
+        if (!response.ok) throw new Error("History unavailable");
+        const rows = readCsv(await response.text());
+        if (historyRequest !== controller) return;
+
+        rows.sort((first, second) => first.time - second.time);
+        historyEnd = Math.max(Date.now(), rows.at(-1)?.time ?? 0);
+        const from = historyEnd - historyWindows[range];
+        historyRows = rows.filter(row => row.time >= from);
+        historyStatus.textContent = historyRows.length ? "" : "No readings in this period.";
+        drawCharts();
+    } catch {
+        if (historyRequest === controller) {
+            historyStatus.textContent = "History is temporarily unavailable. Select Refresh to retry.";
+        }
+    } finally {
+        clearTimeout(timeout);
+        if (historyRequest === controller) historyRequest = undefined;
+    }
+}
+
+function selectRange(range) {
+    historyRequest?.abort();
+    historyRequest = undefined;
+    currentRange = range;
+    historyRows = [];
+    refreshHistory.hidden = range === "live";
+    rangeButtons.forEach(button => {
+        button.setAttribute("aria-pressed", String(button.dataset.range === range));
+    });
+    drawCharts();
+    if (range !== "live") loadHistory(range);
+}
+
+rangeButtons.forEach(button => {
+    button.addEventListener("click", () => selectRange(button.dataset.range));
+});
+refreshHistory.addEventListener("click", () => selectRange(currentRange));
+new ResizeObserver(drawCharts).observe(charts);
+drawCharts();
 
 async function pollMeasurements() {
     const controller = new AbortController();
@@ -58,14 +280,14 @@ async function pollMeasurements() {
         showNtpStatus(response.headers.get("X-Sensor-Hub-NTP"));
 
         if (!response.ok) {
-            dataStatus.textContent = "Дані тимчасово недоступні. Спробуємо ще раз.";
+            dataStatus.textContent = "Readings are temporarily unavailable. Retrying…";
             await response.text();
         } else {
             showMeasurement(await response.text());
         }
     } catch {
         showNtpStatus(null);
-        dataStatus.textContent = "Не вдалося оновити дані. Спробуємо ще раз.";
+        dataStatus.textContent = "Could not refresh readings. Retrying…";
     } finally {
         clearTimeout(timeout);
         // schedule the next request after this one has finished

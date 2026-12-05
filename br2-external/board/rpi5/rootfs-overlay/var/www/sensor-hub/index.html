@@ -1,28 +1,58 @@
 <!doctype html>
-<html lang="uk">
+<html lang="en">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#10161d">
     <title>Environmental Sensor Hub</title>
+    <link rel="stylesheet" href="/dashboard.css">
     <script src="/live.js" defer></script>
 </head>
 <body>
     <main>
-        <h1>Environmental Sensor Hub</h1>
-        <p id="ntp-status" role="status">Перевіряємо синхронізацію NTP…</p>
-        <p id="data-status" role="status">Завантажуємо останнє вимірювання…</p>
-        <dl id="measurement" hidden>
-            <dt>Час вимірювання (UTC)</dt>
-            <dd id="timestamp"></dd>
-            <dt>Освітленість</dt>
-            <dd id="illuminance"></dd>
-            <dt>Температура</dt>
-            <dd id="temperature"></dd>
-            <dt>Тиск</dt>
-            <dd id="pressure"></dd>
-            <dt>Вологість</dt>
-            <dd id="humidity"></dd>
-        </dl>
+        <header class="masthead">
+            <h1>Environmental Sensor Hub</h1>
+            <p id="ntp-status" class="status" role="status" data-state="pending" title="Waiting for NTP synchronization.">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span>NTP synchronization</span>
+                <span id="ntp-detail" class="visually-hidden">Waiting for NTP synchronization.</span>
+            </p>
+        </header>
+
+        <section aria-labelledby="current-heading">
+            <div class="section-head">
+                <h2 id="current-heading">Latest reading</h2>
+                <time id="timestamp"></time>
+            </div>
+            <dl class="grid" id="measurement">
+                <div class="reading"><dt>Illuminance</dt><dd><span id="illuminance">—</span> <small>lx</small></dd></div>
+                <div class="reading"><dt>Temperature</dt><dd><span id="temperature">—</span> <small>°C</small></dd></div>
+                <div class="reading"><dt>Pressure</dt><dd><span id="pressure">—</span> <small>hPa</small></dd></div>
+                <div class="reading"><dt>Humidity</dt><dd><span id="humidity">—</span> <small>%</small></dd></div>
+            </dl>
+            <p id="data-status" class="feedback" role="status">Loading readings…</p>
+        </section>
+
+        <section aria-labelledby="history-heading">
+            <div class="section-head">
+                <h2 id="history-heading">Measurement history <small>UTC</small></h2>
+                <div class="controls">
+                    <div class="ranges" role="group" aria-label="Chart range">
+                        <button type="button" data-range="live" aria-pressed="true">Live</button>
+                        <button type="button" data-range="24h" aria-pressed="false">24 hours</button>
+                        <button type="button" data-range="7d" aria-pressed="false">7 days</button>
+                    </div>
+                    <button type="button" id="refresh-history" hidden>Refresh</button>
+                </div>
+            </div>
+            <p id="history-status" class="feedback" role="status"></p>
+            <div class="grid chart-grid" id="charts" hidden>
+                <figure><figcaption>Illuminance <small>lx</small></figcaption><canvas id="illuminance-chart" role="img" aria-label="Illuminance, lx"></canvas></figure>
+                <figure><figcaption>Temperature <small>°C</small></figcaption><canvas id="temperature-chart" role="img" aria-label="Temperature, °C"></canvas></figure>
+                <figure><figcaption>Pressure <small>hPa</small></figcaption><canvas id="pressure-chart" role="img" aria-label="Pressure, hPa"></canvas></figure>
+                <figure><figcaption>Humidity <small>%</small></figcaption><canvas id="humidity-chart" role="img" aria-label="Humidity, %"></canvas></figure>
+            </div>
+        </section>
     </main>
 </body>
 </html>
