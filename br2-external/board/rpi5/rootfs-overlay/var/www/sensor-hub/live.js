@@ -33,14 +33,18 @@ const liveWindowMs = 15 * 60 * 1000;
 const hourMs = 60 * 60 * 1000;
 const historyWindows = { "1h": hourMs, "24h": 24 * hourMs, "7d": 7 * 24 * hourMs };
 const numberLabel = new Intl.NumberFormat("en-GB", { maximumSignificantDigits: 7, useGrouping: false });
+const timestampLabel = new Intl.DateTimeFormat("en-GB", {
+    year: "numeric", month: "short", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZoneName: "short"
+});
 const hourLabel = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "UTC", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23"
 });
 const dayHourLabel = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "UTC", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+    day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
 });
 const dateLabel = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "UTC", day: "2-digit", month: "short"
+    day: "2-digit", month: "short"
 });
 let currentRange = "live";
 let liveRows = [];
@@ -75,7 +79,7 @@ function showMeasurement(csv) {
 
     const timestamp = document.getElementById("timestamp");
     timestamp.dateTime = row.fields[0];
-    timestamp.textContent = row.fields[0].replace("T", " ");
+    timestamp.textContent = timestampLabel.format(row.time);
     metricIds.forEach((metric, index) => {
         document.getElementById(metric).textContent = row.fields[index + 1];
     });
