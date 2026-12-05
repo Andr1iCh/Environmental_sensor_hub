@@ -30,6 +30,8 @@ hardware/altium/PCBs/*.txt
 *.tmp
 
 # ===== Buildroot =====
+/buildroot/
+/rpi5-build/
 /output/
 /build/
 /dl/
@@ -62,3 +64,6 @@ CMakeFiles/
 # ===== etc =====
 /docs/private/
 private/
+
+# ===== Local image provisioning =====
+/getimage.local.conf

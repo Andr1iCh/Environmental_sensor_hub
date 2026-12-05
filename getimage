@@ -1,0 +1,578 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+Usage: ./getimage [options]
+
+Run without arguments to use getimage.local.conf beside this script.
+If it is absent, the script asks for settings.
+
+  --config               Edit the default configuration and prepare an image
+  --config PATH          Prepare an image using the specified configuration
+  --image PATH           Base image (default: YOUR_BUILD_DIR/images/sdcard.img)
+  --wifi-config PATH     wpa_supplicant configuration file
+  --ssh-public-key PATH  One OpenSSH public key for root login
+  --ssh-host-key PATH    Existing Dropbear Ed25519 server key
+  --output PATH          Output file or existing directory
+                         (default: sdcard-personal.img beside the base image)
+  -h, --help             Show this help
+
+YOUR_BUILD_DIR is OUTPUT_DIR if set, otherwise rpi5-build beside this script.
+Provisioning uses sudo when run as a regular user. The base image is only read.
+EOF
+}
+
+fail() {
+    printf 'getimage: %s\n' "$*" >&2
+    exit 1
+}
+
+expand_home() {
+    local path=$1
+
+    case "$path" in
+        '~'|'$HOME') printf '%s\n' "$HOME" ;;
+        '~/'*) printf '%s/%s\n' "$HOME" "${path#'~/'}" ;;
+        '$HOME/'*) printf '%s/%s\n' "$HOME" "${path#'$HOME/'}" ;;
+        *) printf '%s\n' "$path" ;;
+    esac
+}
+
+# read configuration as data so paths with spaces work without shell quoting
+
+absolute_path() {
+    local path
+    path=$(expand_home "$1")
+    if [[ -n "$path" && "$path" != /* ]]; then
+        path="$PWD/$path"
+    fi
+    printf '%s\n' "$path"
+}
+
+load_config() {
+    config_file=$(absolute_path "$1")
+    if [[ ! -f "$config_file" || ! -r "$config_file" ]]; then
+        fail "Configuration file is not readable: $config_file."
+    fi
+
+    local line
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        case "$line" in
+            BASE_IMAGE=*) image_setting=${line#BASE_IMAGE=} ;;
+            WIFI_CONFIG=*) wifi_conf=${line#WIFI_CONFIG=} ;;
+            SSH_PUBLIC_KEY=*) public_key=${line#SSH_PUBLIC_KEY=} ;;
+            SSH_HOST_KEY=*) host_key=${line#SSH_HOST_KEY=} ;;
+            OUTPUT=*) output_setting=${line#OUTPUT=} ;;
+            ''|'#'*) ;;
+            *) fail "Unknown setting in configuration: $config_file." ;;
+        esac
+    done < "$config_file"
+
+    printf 'Using configuration: %s\n' "$config_file"
+}
+
+ask_yes_or_no() {
+    local answer
+    while true; do
+        read -r -p "$1 (y/n) [n]: " answer || fail 'Input ended.'
+        case "$answer" in
+            y|Y|yes|YES) return 0 ;;
+            ''|n|N|no|NO) return 1 ;;
+            *) printf 'Enter y or n.\n' >&2 ;;
+        esac
+    done
+}
+
+prompt_for_setting() {
+    local question=$1
+    local label=$2
+    local path=$3
+    local validator=$4
+
+    if ! ask_yes_or_no "$question"; then
+        path=$(absolute_path "$path")
+        if "$validator" "$path"; then
+            printf '%s\n' "$path"
+            return
+        fi
+    fi
+
+    while true; do
+        read -r -p "$label (Enter to clear): " path || fail 'Input ended.'
+        path=$(absolute_path "$path")
+        if "$validator" "$path"; then
+            printf '%s\n' "$path"
+            return
+        fi
+    done
+}
+
+prompt_for_settings() {
+    printf '%s\n' 'Choose n to keep a saved path. Choose y, then Enter, to clear it.'
+    image_setting=$(prompt_for_setting 'Set base image path?' 'Path to base image' \
+        "$image_setting" check_base_image)
+    wifi_conf=$(prompt_for_setting 'Set Wi-Fi config?' 'Path to Wi-Fi config' \
+        "$wifi_conf" check_wifi_config)
+    public_key=$(prompt_for_setting 'Set SSH public key?' 'Path to SSH public key (.pub)' \
+        "$public_key" check_public_key)
+    host_key=$(prompt_for_setting 'Set Dropbear server key?' 'Path to Dropbear server key (private file)' \
+        "$host_key" check_host_key)
+
+    if ask_yes_or_no 'Set output path?'; then
+        read -r -p 'Output file or directory (Enter to clear): ' output_setting ||
+            fail 'Input ended.'
+    fi
+    output_setting=$(absolute_path "$output_setting")
+}
+
+save_config() {
+    local destination=$1
+    local directory
+    directory=$(dirname -- "$destination")
+    if [[ ! -d "$directory" ]]; then
+        fail "Configuration directory does not exist: $directory."
+    fi
+    if [[ -d "$destination" ]]; then
+        fail "Enter a configuration file path: $destination."
+    fi
+
+    local replace_existing=0
+    if [[ -e "$destination" || -L "$destination" ]]; then
+        if ! ask_yes_or_no "Replace the configuration at $destination?"; then
+            return
+        fi
+        replace_existing=1
+    fi
+
+    temporary_config=$(mktemp --tmpdir="$directory" .getimage-config.XXXXXX)
+    printf 'BASE_IMAGE=%s\nWIFI_CONFIG=%s\nSSH_PUBLIC_KEY=%s\nSSH_HOST_KEY=%s\nOUTPUT=%s\n' \
+        "$image_setting" "$wifi_conf" "$public_key" "$host_key" "$output_setting" > "$temporary_config"
+
+    if [[ "$replace_existing" -eq 1 ]]; then
+        mv -T -- "$temporary_config" "$destination"
+    else
+        mv -nT -- "$temporary_config" "$destination"
+        if [[ -e "$temporary_config" ]]; then
+            fail "Configuration file already exists: $destination."
+        fi
+    fi
+    temporary_config=
+    printf 'Configuration saved: %s\n' "$destination"
+}
+
+prompt_to_save_config() {
+    if ! ask_yes_or_no 'Save current configuration?'; then
+        return
+    fi
+
+    local destination
+    local directory
+    while true; do
+        read -r -p 'Configuration file path [Enter for the current or default file]: ' destination ||
+            fail 'Input ended.'
+        if [[ -z "$destination" ]]; then
+            destination=${config_file:-"$default_config"}
+        fi
+        destination=$(absolute_path "$destination")
+        directory=$(dirname -- "$destination")
+        if [[ -d "$destination" ]]; then
+            printf 'Enter a file path for the configuration.\n' >&2
+        elif [[ ! -d "$directory" || ! -w "$directory" || ! -x "$directory" ]]; then
+            printf 'Configuration directory is not writable: %s\n' "$directory" >&2
+        else
+            save_config "$destination"
+            return
+        fi
+    done
+}
+
+parse_arguments() {
+    local argument
+    local option_waiting_for_path=""
+
+    for argument in "$@"; do
+        if [[ -z "$option_waiting_for_path" ]]; then
+            case "$argument" in
+                -h|--help)
+                    usage
+                    exit 0
+                    ;;
+                --image|--wifi-config|--ssh-public-key|--ssh-host-key|--output)
+                    option_waiting_for_path=$argument
+                    ;;
+                *)
+                    fail "Unknown option $argument. Run ./getimage --help."
+                    ;;
+            esac
+            continue
+        fi
+
+        if [[ -z "$argument" || "$argument" == --* || "$argument" == -h ]]; then
+            fail "Missing path for $option_waiting_for_path."
+        fi
+
+        case "$option_waiting_for_path" in
+            --image) image_setting=$argument ;;
+            --wifi-config) wifi_conf=$argument ;;
+            --ssh-public-key) public_key=$argument ;;
+            --ssh-host-key) host_key=$argument ;;
+            --output) output_setting=$argument ;;
+        esac
+        option_waiting_for_path=""
+    done
+
+    if [[ -n "$option_waiting_for_path" ]]; then
+        fail "Missing path for $option_waiting_for_path."
+    fi
+}
+
+# use the same checks for prompted paths and saved settings
+
+check_base_image() {
+    local image=${1:-"$default_base_image"}
+    if [[ ! -f "$image" || ! -r "$image" || ! -s "$image" ]]; then
+        printf 'Base image unavailable: %s. Build it with make image or enter another path.\n' "$image" >&2
+        return 1
+    fi
+}
+
+check_input_file() {
+    if [[ ! -f "$1" || ! -r "$1" || ! -s "$1" ]]; then
+        printf 'Enter the path to a readable, non-empty file: %s\n' "$1" >&2
+        return 1
+    fi
+}
+
+check_wifi_config() {
+    local path=$1
+    local placeholder='^[[:space:]]*(ssid|psk)[[:space:]]*=[[:space:]]*"?(YOUR_)?WIFI_(SSID|PASSWORD|PSK)"?[[:space:]]*$'
+
+    if [[ -z "$path" ]]; then
+        return 0
+    fi
+    check_input_file "$path" || return 1
+    if grep -Eq "$placeholder" "$path"; then
+        printf 'Fill in the Wi-Fi example before using it: %s\n' "$path" >&2
+        return 1
+    fi
+}
+
+check_public_key() {
+    local path=$1
+    local key_pattern='^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521))[[:blank:]]+[A-Za-z0-9+/=]+([[:blank:]].*)?$'
+
+    if [[ -z "$path" ]]; then
+        return 0
+    fi
+    check_input_file "$path" || return 1
+    if ! command -v ssh-keygen >/dev/null; then
+        printf 'Install openssh-client to validate the SSH public key, or leave the field empty.\n' >&2
+        return 1
+    fi
+    if [[ $(awk 'END { print NR }' "$path") != 1 ]] ||
+       ! grep -Eq "$key_pattern" "$path" ||
+       ! ssh-keygen -lf "$path" >/dev/null 2>&1; then
+        printf 'Expected one OpenSSH public key (.pub): %s\n' "$path" >&2
+        return 1
+    fi
+}
+
+check_host_key() {
+    local path=$1
+
+    if [[ -z "$path" ]]; then
+        return 0
+    fi
+    check_input_file "$path" || return 1
+    if ! command -v dropbearkey >/dev/null; then
+        printf 'Install dropbear-bin to validate the server key, or leave the field empty.\n' >&2
+        return 1
+    fi
+    if ! dropbearkey -y -f "$path" 2>/dev/null | grep -E '^ssh-ed25519 ' >/dev/null; then
+        printf 'Expected a private Dropbear Ed25519 server key (e.g. pi-host-key): %s\n' "$path" >&2
+        return 1
+    fi
+}
+
+check_saved_settings() {
+    image_setting=$(absolute_path "$image_setting")
+    wifi_conf=$(absolute_path "$wifi_conf")
+    public_key=$(absolute_path "$public_key")
+    host_key=$(absolute_path "$host_key")
+    output_setting=$(absolute_path "$output_setting")
+
+    check_base_image "$image_setting"
+    check_wifi_config "$wifi_conf"
+    check_public_key "$public_key"
+    check_host_key "$host_key"
+}
+
+# mount and personalize only the working copy
+as_root() {
+    if (( EUID == 0 )); then
+        "$@"
+    else
+        sudo "$@"
+    fi
+}
+
+mount_rootfs() {
+    mount_dir=$(mktemp -d)
+    loop_device=$(as_root losetup --find --show --partscan -- "$working_image")
+
+    local root_partition="${loop_device}p2"
+    local attempt
+    for attempt in 1 2 3 4 5; do
+        if [[ -b "$root_partition" ]]; then
+            break
+        fi
+        sleep 1
+    done
+    [[ -b "$root_partition" ]] || fail 'The base image has no second partition.'
+
+    as_root mount -t ext4 -o nosuid,nodev,noexec -- "$root_partition" "$mount_dir"
+    rootfs_mounted=1
+}
+
+check_rootfs() {
+    if ! as_root test -f "$mount_dir/etc/init.d/S40sensor-hub"; then
+        fail 'The second partition does not contain a Sensor Hub root filesystem.'
+    fi
+
+    local path
+    for path in etc etc/wifi.conf etc/default etc/default/dropbear \
+        etc/sensorhub etc/sensorhub/pi-host-key root root/.ssh root/.ssh/authorized_keys; do
+        if as_root test -L "$mount_dir/$path"; then
+            fail "Unexpected symlink in the base image: $path."
+        fi
+    done
+
+    if [[ -n "$wifi_conf" ]] && ! as_root test -f "$mount_dir/etc/init.d/S41wifi"; then
+        fail 'The base image has no Wi-Fi service.'
+    fi
+    if [[ -n "$public_key" || -n "$host_key" ]]; then
+        if ! as_root test -f "$mount_dir/usr/sbin/dropbear"; then
+            fail 'The base image has no Dropbear server.'
+        fi
+    fi
+}
+
+install_settings() {
+    if [[ -n "$wifi_conf" ]]; then
+        as_root install -o root -g root -m 600 -- "$wifi_conf" "$mount_dir/etc/wifi.conf"
+    fi
+
+    if [[ -n "$public_key" ]]; then
+        as_root install -d -o root -g root -m 700 -- "$mount_dir/root/.ssh"
+        as_root install -o root -g root -m 600 -- "$public_key" "$mount_dir/root/.ssh/authorized_keys"
+    fi
+
+    if [[ -n "$host_key" ]]; then
+        as_root install -d -o root -g root -m 700 -- "$mount_dir/etc/sensorhub"
+        as_root install -o root -g root -m 600 -- "$host_key" "$mount_dir/etc/sensorhub/pi-host-key"
+
+        local dropbear_config="$mount_dir/etc/default/dropbear"
+        local host_key_option='DROPBEAR_ARGS="${DROPBEAR_ARGS:-} -s -r /etc/sensorhub/pi-host-key"'
+        if ! as_root grep -Fxq -- "$host_key_option" "$dropbear_config"; then
+            printf '\n%s\n' "$host_key_option" | as_root tee -a "$dropbear_config" >/dev/null
+        fi
+    fi
+}
+
+unmount_rootfs() {
+    if (( rootfs_mounted )); then
+        if ! as_root umount -- "$mount_dir"; then
+            printf 'Unmount %s before removing %s.\n' "$mount_dir" "$working_image" >&2
+            return 1
+        fi
+        rootfs_mounted=0
+    fi
+
+    if [[ -n "$loop_device" ]]; then
+        if ! as_root losetup -d "$loop_device"; then
+            printf 'Detach %s before removing %s.\n' "$loop_device" "$working_image" >&2
+            return 1
+        fi
+        loop_device=
+    fi
+}
+
+prepare_personal_image() {
+    if (( EUID != 0 )); then
+        command -v sudo >/dev/null || fail 'Install sudo to personalize the image.'
+        sudo -v
+    fi
+
+    working_image=$(mktemp --tmpdir .sensorhub-work.XXXXXX)
+    cp --reflink=auto --sparse=always -- "$base_image" "$working_image"
+    mount_rootfs
+    check_rootfs
+    install_settings
+    unmount_rootfs
+}
+
+# prepare the destination before requesting sudo or copying the image
+
+prepare_output() {
+    local output_dir
+    local image_name=sdcard-personal.img
+
+    if [[ -z "$output_setting" ]]; then
+        requested_output="$(dirname -- "$base_image")/$image_name"
+    elif [[ -d "$output_setting" ]]; then
+        requested_output="${output_setting%/}/$image_name"
+    elif [[ "$output_setting" == */ ]]; then
+        printf 'Output directory does not exist: %s\n' "$output_setting" >&2
+        return 1
+    else
+        requested_output=$output_setting
+    fi
+
+    output_dir=$(dirname -- "$requested_output")
+    if [[ ! -d "$output_dir" ]]; then
+        printf 'Output directory does not exist: %s\n' "$output_dir" >&2
+        return 1
+    fi
+    if [[ ! -w "$output_dir" || ! -x "$output_dir" ]]; then
+        printf 'Cannot write to %s. Choose a writable directory or a full image path.\n' "$output_dir" >&2
+        return 1
+    fi
+
+    # create the output file here so permission errors surface before sudo
+    if ! temporary_output=$(mktemp --tmpdir="$output_dir" .sensorhub-image.XXXXXX); then
+        printf 'Could not create a temporary output file in %s.\n' "$output_dir" >&2
+        return 1
+    fi
+}
+
+# give the completed image the first available name without replacing older images
+
+save_image() {
+    local source_image=$1
+    local stem=$requested_output
+    local extension=""
+    local copy_number=1
+
+    if [[ "$requested_output" == *.img ]]; then
+        stem=${requested_output%.img}
+        extension=.img
+    fi
+
+    cp --reflink=auto --sparse=always -- "$source_image" "$temporary_output"
+
+    output=$requested_output
+    while true; do
+        if [[ ! -e "$output" && ! -L "$output" ]]; then
+            if mv -nT -- "$temporary_output" "$output" && [[ ! -e "$temporary_output" ]]; then
+                temporary_output=
+                return
+            fi
+            if [[ ! -e "$output" && ! -L "$output" ]]; then
+                fail "Could not save the image at: $output."
+            fi
+        fi
+        output="$stem($copy_number)$extension"
+        copy_number=$((copy_number + 1))
+    done
+}
+
+cleanup() {
+    if [[ -n "$temporary_config" ]]; then
+        rm -f -- "$temporary_config"
+    fi
+    if [[ -n "$temporary_output" ]]; then
+        rm -f -- "$temporary_output"
+    fi
+    if ! unmount_rootfs; then
+        return 1
+    fi
+    if [[ -n "$mount_dir" ]]; then
+        rmdir -- "$mount_dir"
+    fi
+    if [[ -n "$working_image" ]]; then
+        rm -f -- "$working_image"
+    fi
+}
+
+main() {
+    local interactive=0
+    case "${1-}" in
+        '')
+            if [[ -e "$default_config" || -L "$default_config" ]]; then
+                load_config "$default_config"
+            else
+                interactive=1
+            fi
+            ;;
+        --config)
+            if [[ "$#" -eq 1 ]]; then
+                if [[ -e "$default_config" || -L "$default_config" ]]; then
+                    load_config "$default_config"
+                fi
+                interactive=1
+            elif [[ "$#" -eq 2 && -n "$2" && "$2" != --* ]]; then
+                load_config "$2"
+            else
+                fail 'Use --config to edit or --config PATH to use a saved configuration.'
+            fi
+            ;;
+        *)
+            parse_arguments "$@"
+            ;;
+    esac
+
+    if [[ "$interactive" -eq 1 ]]; then
+        prompt_for_settings
+    else
+        check_saved_settings
+    fi
+    base_image=$(realpath -e -- "${image_setting:-"$default_base_image"}")
+
+    if [[ "$interactive" -eq 1 ]]; then
+        while ! prepare_output; do
+            read -r -p 'Enter a writable output file or directory: ' output_setting ||
+                fail 'Input ended.'
+            output_setting=$(absolute_path "$output_setting")
+        done
+        prompt_to_save_config
+    else
+        prepare_output
+    fi
+
+    if [[ -n "$wifi_conf" || -n "$public_key" || -n "$host_key" ]]; then
+        prepare_personal_image
+        save_image "$working_image"
+    else
+        save_image "$base_image"
+    fi
+
+    printf 'Image ready: %s\n' "$output"
+    printf '%s\n' 'To change the default configuration, run ./getimage --config.'
+}
+
+project_dir=$(dirname -- "$(realpath -e -- "$0")")
+build_dir=${OUTPUT_DIR:-"$project_dir/rpi5-build"}
+default_base_image=$(absolute_path "$build_dir/images/sdcard.img")
+default_config="$project_dir/getimage.local.conf"
+config_file=
+image_setting=
+wifi_conf=
+public_key=
+host_key=
+output_setting=
+requested_output=
+output=
+working_image=
+temporary_output=
+temporary_config=
+mount_dir=
+loop_device=
+rootfs_mounted=0
+
+umask 077
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+main "$@"
