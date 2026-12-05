@@ -1,6 +1,8 @@
 #include "measurement_csv.h"
+#include "measurement_zip.h"
 #include "ntp_status.h"
 
+#include <archive.h>
 #include <fcntl.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -17,6 +19,7 @@
 #define SECONDS_PER_HOUR (60 * SECONDS_PER_MINUTE)
 #define SECONDS_PER_DAY (24 * SECONDS_PER_HOUR)
 #define REQUEST_TIMEOUT_SECONDS 10
+#define DOWNLOAD_TIMEOUT_SECONDS 300
 
 static const char *ntp_status(void)
 {
@@ -87,6 +90,53 @@ static void close_snapshot(struct csv_file files[CSV_FILE_COUNT])
 			fclose(files[index].stream);
 		}
 	}
+}
+
+static int respond_download(void)
+{
+	struct csv_file files[CSV_FILE_COUNT] = {0};
+	struct archive *zip;
+	bool have_files = false;
+	bool success;
+
+	alarm(DOWNLOAD_TIMEOUT_SECONDS);
+	if (open_snapshot(files) < 0) {
+		close_snapshot(files);
+		return respond_error("503 Service Unavailable", "Measurements are temporarily unavailable.");
+	}
+
+	for (int index = 0; index < CSV_FILE_COUNT; index++) {
+		if (files[index].stream != NULL) {
+			have_files = true;
+			break;
+		}
+	}
+	if (!have_files) {
+		return respond_error("404 Not Found", "No measurement CSV files are available.");
+	}
+
+	zip = open_measurement_zip(stdout);
+	if (zip == NULL) {
+		close_snapshot(files);
+		return respond_error("500 Internal Server Error", "Could not start the ZIP download.");
+	}
+
+	send_headers("200 OK", "application/zip");
+	printf("Content-Disposition: attachment; filename=\"sensor-hub-measurements.zip\"\r\n\r\n");
+	success = fflush(stdout) == 0 && write_measurement_zip(zip, files);
+	if (!success) {
+		// leave an incomplete ZIP so a failed transfer cannot look successful
+		archive_write_fail(zip);
+	}
+	if (archive_write_free(zip) != ARCHIVE_OK) {
+		success = false;
+	}
+	close_snapshot(files);
+
+	if (!success) {
+		return 1;
+	}
+	return 0;
 }
 
 static bool find_latest(const struct csv_file *file, char latest[CSV_ROW_SIZE])
@@ -224,6 +274,10 @@ int main(void)
 		return 0;
 	}
 
+	if (query != NULL && strcmp(query, "download=zip") == 0) {
+		return respond_download();
+	}
+
 	if (query == NULL || *query == '\0' || strcmp(query, "range=latest") == 0) {
 		range_seconds = 0;
 	} else if (strcmp(query, "range=15m") == 0) {
@@ -235,7 +289,7 @@ int main(void)
 	} else if (strcmp(query, "range=7d") == 0) {
 		range_seconds = 7 * SECONDS_PER_DAY;
 	} else {
-		return respond_error("400 Bad Request", "Use range=latest, range=15m, range=1h, range=24h or range=7d.");
+		return respond_error("400 Bad Request", "Use range=latest, range=15m, range=1h, range=24h, range=7d or download=zip.");
 	}
 
 	if (range_seconds > 0) {

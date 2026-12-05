@@ -11,5 +11,5 @@ all: sensor-hub measurement-http
 sensor-hub: $(SOURCES) $(HEADERS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra $(LDFLAGS) -o $@ $(SOURCES) $(LDLIBS)
 
-measurement-http: measurement_http.c measurement_csv.c measurement_csv.h ntp_status.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra $(LDFLAGS) -o $@ measurement_http.c measurement_csv.c
+measurement-http: measurement_http.c measurement_csv.c measurement_csv.h measurement_zip.c measurement_zip.h ntp_status.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra $(LDFLAGS) -o $@ measurement_http.c measurement_csv.c measurement_zip.c -larchive

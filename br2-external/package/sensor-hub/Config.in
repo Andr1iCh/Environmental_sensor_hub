@@ -1,6 +1,8 @@
 config BR2_PACKAGE_SENSOR_HUB
 	bool "sensor-hub"
 	depends on BR2_PACKAGE_LIBGPIOD
+	depends on BR2_USE_WCHAR # libarchive
+	select BR2_PACKAGE_LIBARCHIVE
 	help
 	  Read illuminance from BH1750, pressure and humidity from BME280,
 	  and temperature from BME280 and DS18B20. Record measurements in CSV.
