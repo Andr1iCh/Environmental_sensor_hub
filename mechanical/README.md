@@ -12,7 +12,7 @@
 - [Enclosure assembly (STEP)](cad/SIMPLE_SNAP_ENCLOSURE_ASSEMBLY.step)
 - [Individual STEP files](cad/)
 - [STL files and print settings](print/README.md)
-- [Project BOM](../docs/BOM.xlsx)
+- [Project BOM](../docs/BOM.md)
 
 ## Assembly
 
