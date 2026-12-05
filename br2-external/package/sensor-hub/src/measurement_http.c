@@ -25,6 +25,12 @@ struct csv_file {
 	off_t size;
 };
 
+struct csv_reader {
+	char *line;
+	size_t capacity;
+	off_t remaining;
+};
+
 static const char *ntp_status(void)
 {
 	if (access(NTP_READY_FILE, F_OK) == 0) {
@@ -128,71 +134,85 @@ static void close_snapshot(struct csv_file files[CSV_FILE_COUNT])
 	}
 }
 
-static bool read_row(FILE *stream, off_t *remaining, char row[CSV_ROW_SIZE])
+static ssize_t read_row(FILE *stream, struct csv_reader *reader)
 {
-	size_t length;
+	ssize_t length;
 
-	if (*remaining <= 0 || fgets(row, CSV_ROW_SIZE, stream) == NULL) {
-		return false;
+	if (reader->remaining <= 0) {
+		return -1;
 	}
 
-	length = strlen(row);
-	if (length == 0 || length > (size_t)*remaining) {
-		return false;
+	// getline counts bytes even when the file contains a zero-filled gap
+	length = getline(&reader->line, &reader->capacity, stream);
+	if (length < 0 || length > reader->remaining) {
+		return -1;
 	}
 
 	// the active CSV can grow after the snapshot has been opened
-	*remaining -= (off_t)length;
-	return true;
+	reader->remaining -= length;
+	return length;
 }
 
-static bool is_measurement(const char *row)
+static const char *get_measurement(const char *row, size_t length)
 {
-	size_t length = strlen(row);
+	// a complete row may follow the zero-filled gap on the same line
+	while (length > 0 && row[0] == '\0') {
+		row++;
+		length--;
+	}
 
-	return length > UTC_TIMESTAMP_LENGTH + 1 &&
-	       row[UTC_TIMESTAMP_LENGTH - 1] == 'Z' &&
-	       row[UTC_TIMESTAMP_LENGTH] == ',' && row[length - 1] == '\n';
+	if (length <= UTC_TIMESTAMP_LENGTH + 1 || length >= CSV_ROW_SIZE ||
+	    row[UTC_TIMESTAMP_LENGTH - 1] != 'Z' || row[UTC_TIMESTAMP_LENGTH] != ',' ||
+	    row[length - 1] != '\n' || memchr(row, '\0', length) != NULL) {
+		return NULL;
+	}
+
+	return row;
 }
 
-static bool read_header(const struct csv_file *file, off_t *remaining)
+static bool read_header(const struct csv_file *file, struct csv_reader *reader)
 {
-	char row[CSV_ROW_SIZE];
-
-	*remaining = file->size;
+	reader->remaining = file->size;
 	return file->stream != NULL &&
-	       read_row(file->stream, remaining, row) &&
-	       strcmp(row, CSV_HEADER) == 0;
+	       read_row(file->stream, reader) == sizeof(CSV_HEADER) - 1 &&
+	       memcmp(reader->line, CSV_HEADER, sizeof(CSV_HEADER) - 1) == 0;
 }
 
 static bool find_latest(const struct csv_file *file, char latest[CSV_ROW_SIZE])
 {
-	char row[CSV_ROW_SIZE];
-	off_t remaining;
+	struct csv_reader reader = {0};
+	ssize_t length;
 	off_t start;
 
-	if (!read_header(file, &remaining)) {
+	if (!read_header(file, &reader)) {
+		free(reader.line);
 		return false;
 	}
 
 	// a tail window contains the last complete row without scanning the archive
-	if (remaining > 2 * CSV_ROW_SIZE) {
+	if (reader.remaining > 2 * CSV_ROW_SIZE) {
 		start = file->size - 2 * CSV_ROW_SIZE;
-		if (fseeko(file->stream, start, SEEK_SET) < 0) {
+		if (fseeko(file->stream, start - 1, SEEK_SET) < 0) {
+			free(reader.line);
 			return false;
 		}
 
-		remaining = file->size - start;
-		read_row(file->stream, &remaining, row);
-	}
-
-	latest[0] = '\0';
-	while (read_row(file->stream, &remaining, row)) {
-		if (is_measurement(row)) {
-			strcpy(latest, row);
+		reader.remaining = file->size - start;
+		int previous_byte = fgetc(file->stream);
+		if (previous_byte != '\n' && previous_byte != '\0') {
+			read_row(file->stream, &reader);
 		}
 	}
 
+	latest[0] = '\0';
+	while ((length = read_row(file->stream, &reader)) >= 0) {
+		const char *measurement = get_measurement(reader.line, length);
+		if (measurement != NULL) {
+			strcpy(latest, measurement);
+		}
+	}
+
+	free(reader.line);
 	return latest[0] != '\0';
 }
 
@@ -242,22 +262,25 @@ static int respond_latest(void)
 static void send_history(const struct csv_file files[CSV_FILE_COUNT],
 			 const char *from, const char *until)
 {
-	char row[CSV_ROW_SIZE];
-	off_t remaining;
+	struct csv_reader reader = {0};
+	ssize_t length;
 
 	for (int index = CSV_ARCHIVE_COUNT; index >= 0; index--) {
-		if (!read_header(&files[index], &remaining)) {
+		if (!read_header(&files[index], &reader)) {
 			continue;
 		}
 
-		while (read_row(files[index].stream, &remaining, row)) {
-			if (is_measurement(row) &&
-			    strncmp(row, from, UTC_TIMESTAMP_LENGTH) >= 0 &&
-			    strncmp(row, until, UTC_TIMESTAMP_LENGTH) <= 0) {
-				fputs(row, stdout);
+		while ((length = read_row(files[index].stream, &reader)) >= 0) {
+			const char *measurement = get_measurement(reader.line, length);
+			if (measurement != NULL &&
+			    strncmp(measurement, from, UTC_TIMESTAMP_LENGTH) >= 0 &&
+			    strncmp(measurement, until, UTC_TIMESTAMP_LENGTH) <= 0) {
+				fputs(measurement, stdout);
 			}
 		}
 	}
+
+	free(reader.line);
 }
 
 static bool format_utc(time_t value, char timestamp[UTC_TIMESTAMP_LENGTH + 1])
