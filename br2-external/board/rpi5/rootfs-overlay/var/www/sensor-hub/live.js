@@ -30,7 +30,8 @@ const refreshHistory = document.getElementById("refresh-history");
 const rangeButtons = document.querySelectorAll("[data-range]");
 const metricIds = ["illuminance", "temperature", "pressure", "humidity"];
 const liveWindowMs = 15 * 60 * 1000;
-const historyWindows = { "24h": 86400000, "7d": 7 * 86400000 };
+const hourMs = 60 * 60 * 1000;
+const historyWindows = { "1h": hourMs, "24h": 24 * hourMs, "7d": 7 * 24 * hourMs };
 const numberLabel = new Intl.NumberFormat("en-GB", { maximumSignificantDigits: 7, useGrouping: false });
 const hourLabel = new Intl.DateTimeFormat("en-GB", {
     timeZone: "UTC", hour: "2-digit", minute: "2-digit", hourCycle: "h23"

@@ -26,6 +26,8 @@
 
 #define CSV_MAX_BYTES (8 * 1024 * 1024)
 #define CSV_ROTATED 1
+#define CSV_LOCK_RETRIES 10
+#define CSV_LOCK_RETRY_NS 5000000L
 
 #define SAMPLE_INTERVAL_SECONDS 10
 #define NTP_WAIT_SECONDS 60
@@ -185,6 +187,27 @@ static int append_csv_record(const char *path, double lux, double temperature_ce
 	return close_file_with_error(fd);
 }
 
+static int lock_csv_for_append(int fd)
+{
+	const struct timespec delay = {.tv_nsec = CSV_LOCK_RETRY_NS};
+	int retries = CSV_LOCK_RETRIES;
+
+	// give a history request time to finish opening its snapshot
+	while (flock(fd, LOCK_EX | LOCK_NB) < 0) {
+		if (errno != EWOULDBLOCK || retries == 0) {
+			return -1;
+		}
+
+		if (nanosleep(&delay, NULL) < 0) {
+			return -1;
+		}
+
+		retries--;
+	}
+
+	return 0;
+}
+
 static int append_csv(const char *path, double lux, double temperature_celsius,
 		      double pressure_hectopascals, double humidity_percent)
 {
@@ -202,7 +225,7 @@ static int append_csv(const char *path, double lux, double temperature_celsius,
 		return -1;
 	}
 
-	if (flock(lock_fd, LOCK_EX | LOCK_NB) < 0) {
+	if (lock_csv_for_append(lock_fd) < 0) {
 		return close_file_with_error(lock_fd);
 	}
 

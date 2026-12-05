@@ -15,7 +15,8 @@
 #define CSV_FILE_COUNT (CSV_ARCHIVE_COUNT + 1)
 #define CSV_ROW_SIZE 400
 #define UTC_TIMESTAMP_LENGTH 20
-#define SECONDS_PER_DAY (24 * 60 * 60)
+#define SECONDS_PER_HOUR (60 * 60)
+#define SECONDS_PER_DAY (24 * SECONDS_PER_HOUR)
 #define REQUEST_TIMEOUT_SECONDS 10
 
 struct csv_file {
@@ -274,7 +275,7 @@ int main(void)
 	const char *query = getenv("QUERY_STRING");
 	char from[UTC_TIMESTAMP_LENGTH + 1];
 	char until[UTC_TIMESTAMP_LENGTH + 1];
-	int days = 0;
+	time_t range_seconds;
 	time_t now;
 
 	if (method == NULL || strcmp(method, "GET") != 0) {
@@ -284,25 +285,27 @@ int main(void)
 	}
 
 	if (query == NULL || *query == '\0' || strcmp(query, "range=latest") == 0) {
-		days = 0;
+		range_seconds = 0;
+	} else if (strcmp(query, "range=1h") == 0) {
+		range_seconds = SECONDS_PER_HOUR;
 	} else if (strcmp(query, "range=24h") == 0) {
-		days = 1;
+		range_seconds = SECONDS_PER_DAY;
 	} else if (strcmp(query, "range=7d") == 0) {
-		days = 7;
+		range_seconds = 7 * SECONDS_PER_DAY;
 	} else {
-		return respond_error("400 Bad Request", "Use range=latest, range=24h or range=7d.");
+		return respond_error("400 Bad Request", "Use range=latest, range=1h, range=24h or range=7d.");
 	}
 
-	if (days > 0) {
+	if (range_seconds > 0) {
 		now = time(NULL);
 		if (now == (time_t)-1 || !format_utc(now, until) ||
-		    !format_utc(now - days * SECONDS_PER_DAY, from)) {
+		    !format_utc(now - range_seconds, from)) {
 			return respond_error("503 Service Unavailable", "Could not determine the measurement range.");
 		}
 	}
 
 	alarm(REQUEST_TIMEOUT_SECONDS);
-	if (days == 0) {
+	if (range_seconds == 0) {
 		return respond_latest();
 	}
 
