@@ -69,15 +69,16 @@ static int check_csv_header(int fd)
 
 static int rotate_csv(void)
 {
-	char source[sizeof(DEFAULT_CSV) + 16];
-	char destination[sizeof(DEFAULT_CSV) + 16];
+	char source[CSV_PATH_SIZE];
+	char destination[CSV_PATH_SIZE];
 
 	// move the oldest archives first so newer ones are not overwritten
 	for (int archive = CSV_ARCHIVE_COUNT; archive > 1; archive--) {
-		snprintf(source, sizeof(source), "%s.%d", DEFAULT_CSV, archive - 1);
-		snprintf(destination, sizeof(destination), "%s.%d", DEFAULT_CSV, archive);
-
-		if (rename(source, destination) < 0 && errno != ENOENT) {
+		csv_archive_path(archive - 1, source);
+		csv_archive_path(archive, destination);
+		if (rename(source, destination) == 0) {
+			csv_move_archive_index(source, destination);
+		} else if (errno != ENOENT) {
 			return -1;
 		}
 	}
@@ -211,8 +212,10 @@ static int lock_csv_for_append(int fd)
 static int append_csv(const char *path, double lux, double temperature_celsius,
 		      double pressure_hectopascals, double humidity_percent)
 {
+	static int next_archive = 1;
 	int lock_fd;
 	int result;
+	bool rotated = false;
 
 	if (strcmp(path, DEFAULT_CSV) != 0) {
 		return append_csv_record(path, lux, temperature_celsius, pressure_hectopascals,
@@ -232,13 +235,27 @@ static int append_csv(const char *path, double lux, double temperature_celsius,
 	do {
 		result = append_csv_record(path, lux, temperature_celsius, pressure_hectopascals,
 					   humidity_percent, true);
+		if (result == CSV_ROTATED) {
+			rotated = true;
+		}
 	} while (result == CSV_ROTATED);
 
 	if (result < 0) {
 		return close_file_with_error(lock_fd);
 	}
 
-	return close(lock_fd);
+	if (close(lock_fd) < 0) {
+		return -1;
+	}
+
+	// index outside the rotation lock, one existing archive per successful append
+	if (rotated) {
+		csv_index_archive(1);
+	} else if (next_archive <= CSV_ARCHIVE_COUNT) {
+		csv_index_archive(next_archive);
+		next_archive++;
+	}
+	return 0;
 }
 
 static void report_measurement_error(const char *source, bool service_mode)
