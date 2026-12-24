@@ -1,6 +1,10 @@
 # Bill of materials
 
-## Hardware
+Use the carrier list for your board revision, then add the shared system and enclosure parts. Match the revision printed on the PCB to the manufacturing files.
+
+## Carrier hw-v1.0
+
+See the [v1.0 hardware package](../hardware/releases/hw-v1.0/) and its [BOM.xlsx](../hardware/releases/hw-v1.0/BOM.xlsx).
 
 | Comment | Description | `Designator` | `Footprint` | LibRef | Quantity | Unit | Specification and purpose |
 | --- | --- | --- | --- | --- | ---: | --- | --- |
@@ -12,15 +16,39 @@
 | Raspberry_Header |  | `J5` | `J_Raspberry_Header` | Raspberry_Header | 1 | each | Pi interface J5; 9 linked signals |
 | GY-BME280 Barometer sensor |  | `J6` | `J_GY-BME280` | GY-BME280 | 1 | each | GY-BME280 temperature/humidity/pressure interface J6 |
 | 4.7k |  | `R1, R2` | `RES_AXIAL_0.25W_P7.62mm` | RES | 2 | each | 4.7 kohm; 0.25 W; 7.62 mm lead pitch |
+
+## Carrier hw-v1.1
+
+See the [v1.1 hardware package](../hardware/releases/hw-v1.1/) and its [BOM.xlsx](../hardware/releases/hw-v1.1/BOM.xlsx). The purchasing specifications below include the exact RGB LED part number.
+
+| Comment | Description | `Designator` | `Footprint` | LibRef | Quantity | Unit | Specification and purpose |
+| --- | --- | --- | --- | --- | ---: | --- | --- |
+| 100 nF | Ceramic capacitor | `C1, C2, C3, C4` | `CAP_0805` | CAP_0805 | 4 | each | 0805 MLCC, X7R, rated at least 6.3 V |
+| 1 µF | Ceramic capacitor | `C5` | `CAP_0805` | CAP_0805 | 1 | each | 0805 MLCC, X7R, rated at least 6.3 V |
+| BME280 | Humidity, pressure, and temperature sensor | `DD1` | `BME280_LGA8_2.5x2.5` | BME280 | 1 | each | Bosch BME280 IC, LGA-8 |
+| BH1750FVI | Ambient light sensor | `DD2` | `WSOF6I_BH1750FVI` | BH1750FVI | 1 | each | ROHM BH1750FVI IC, WSOF6I |
+| DS18B20 | 1-Wire temperature sensor | `DD3` | `TO92-3_P2.54mm` | DS18B20 | 1 | each | Analog Devices DS18B20+ in TO-92 |
+| RGB LED | 5 mm common-cathode RGB LED | `HL1` | `LED_RGB_THT_D5mm_CC` | LED_RGB_CC | 1 | each | Kingbright WP154A4SUREQBFZGW |
+| Raspberry_Header | Raspberry Pi interface | `J5` | `J_Raspberry_Header` | Raspberry_Header | 1 | each | 1 × 9 through-hole pin header, 2.54 mm pitch |
+| 4.7 kΩ | Resistor | `R1, R2` | `RES_0805` | RES_0805 | 2 | each | 0805, 1% |
+| 1 kΩ | Resistor | `R3` | `RES_0805` | RES_0805 | 1 | each | 0805, 1% |
+| 220 Ω | Resistor | `R4, R5` | `RES_0805` | RES_0805 | 2 | each | 0805, 1% |
+| 470 Ω | Resistor | `R6` | `RES_0805` | RES_0805 | 1 | each | 0805, 1% |
+| KY-004 button | Sample button module and mating interface | `SB1` | `J_BUTTON` | KY-004_button | 1 | set | KY-004 module and a mating 1 × 3 through-hole connector, 2.54 mm pitch |
+
+## Shared system parts
+
+| Comment | Description | `Designator` | `Footprint` | LibRef | Quantity | Unit | Specification and purpose |
+| --- | --- | --- | --- | --- | ---: | --- | --- |
 | Raspberry Pi 5 | Raspberry Pi 5, 1 GB RAM | `SYS-001` | n.a. | System | 1 | each | Host board; mounted with 4 of the 10 M2x6 screws |
-| Carrier PCB | Project sensor carrier, bare PCB | `SYS-002` | `RPi5_Sensor_Carrier` | Project hardware | 1 | each | 1.6 mm board; 4 M2x6 mounting screws |
+| Carrier PCB | Project sensor carrier, bare PCB for the selected revision | `SYS-002` | `RPi5_Sensor_Carrier` | Project hardware | 1 | each | 1.6 mm board; 4 M2x6 mounting screws |
 | Raspberry Pi Active Cooler | Cooler with factory clips | `SYS-003` | n.a. | System | 1 | kit | Pi 5 cooling; factory mounting hardware included |
 | USB-C power supply | 5.1 V, 5 A USB-C power supply | `SYS-004` | n.a. | System | 1 | each | External Pi power supply |
 | microSD card | SanDisk 64 GB microSD | `SYS-005` | n.a. | System | 1 | each | Pi storage; accessible through the base arch |
 | Dupont Female-Female | Nine individual J5 jumper wires | `SYS-006` | n.a. | Wiring | 9 | wires | Female-Female; installed routing uses 9 connections |
 | USB-UART adapter | PL2303 micro V2 adapter | `SYS-007` | n.a. | Service equipment | 1 | each | External serial service/debug adapter |
 
-## Mechanical
+## Enclosure parts
 
 | Comment | Description | `Designator` | `Footprint` | LibRef | Quantity | Unit | Specification and purpose |
 | --- | --- | --- | --- | --- | ---: | --- | --- |
