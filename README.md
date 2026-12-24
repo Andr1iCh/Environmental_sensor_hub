@@ -13,7 +13,7 @@ A Raspberry Pi 5 environmental logger running a custom Buildroot image. It recor
 
 ## Requirements
 
-- **Hardware:** Raspberry Pi 5, microSD card and reader, USB-C power supply, and the assembled carrier PCB with sensors, RGB LED, and button. See the [bill of materials](docs/BOM.md) for the complete list.
+- **Hardware:** Raspberry Pi 5, microSD card and reader, USB-C power supply, and an assembled carrier PCB. Choose a [carrier revision](#carrier-revisions) and use its [bill of materials](docs/BOM.md).
 - **Build host:** Linux or WSL2 with Git and the standard Buildroot host tools. The build was verified on Ubuntu 26.04 under WSL2.
 
 On Ubuntu, install the build tools:
@@ -24,6 +24,15 @@ sudo apt install build-essential git bash bc binutils bzip2 cpio file gawk gzip 
 ```
 
 ## Hardware Setup
+
+### Carrier revisions
+
+| Revision | Board design | Parts | Hardware files |
+| --- | --- | --- | --- |
+| **1.0** | Sensor and RGB LED module interfaces | [v1.0 BOM](docs/BOM.md#carrier-hw-v10) | [v1.0 files](hardware/releases/hw-v1.0/) |
+| **1.1** | BME280, BH1750FVI, DS18B20, and RGB LED mounted directly on the PCB, with 0805 passives | [v1.1 BOM](docs/BOM.md#carrier-hw-v11) | [v1.1 files](hardware/releases/hw-v1.1/) |
+
+Both revisions use the KY-004 sample button module and the same J5 pinout.
 
 Wire the carrier PCB J5 header to the Raspberry Pi 5 J8 header with the power disconnected. The physical pin numbers refer to the Pi’s 40-pin header.
 
@@ -39,7 +48,7 @@ Wire the carrier PCB J5 header to the Raspberry Pi 5 J8 header with the power di
 | 8 | LED blue | 15 | 22 |
 | 9 | Sample button | 16 | 23 |
 
-See the [wiring diagram in the design document](docs/design.pdf#page=2) and the [enclosure assembly instructions](mechanical/README.md#assembly).
+See the [v1.0 wiring diagram in the design document](docs/design.pdf#page=2) and the [enclosure assembly instructions](mechanical/README.md#assembly).
 
 ## Build the Image
 
@@ -94,7 +103,8 @@ Run `make image` after either reconfigure target to regenerate the SD image.
 
 ## Documentation
 
-- [Design document](docs/design.pdf) — hardware, boot flow, sampling, and storage estimates
+- [Design document](docs/design.pdf) — v1.0 hardware, boot flow, sampling, and storage estimates
 - [Bill of materials](docs/BOM.md) and [sensor datasheets](docs/datasheets.md)
-- [Carrier PCB schematic](hardware/releases/hw-v1.0/RPi5_Sensor_Carrier_schematics.pdf)
+- Carrier PCB schematics for [v1.0](hardware/releases/hw-v1.0/RPi5_Sensor_Carrier_schematics.pdf) and [v1.1](hardware/releases/hw-v1.1/RPi5_Sensor_Carrier_schematics.pdf)
+- [Altium source and hardware export instructions](hardware/README.md)
 - [Enclosure assembly](mechanical/README.md) and [3D printing settings](mechanical/print/README.md)
